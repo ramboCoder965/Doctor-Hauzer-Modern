@@ -64,4 +64,19 @@ The Linux x86-64 checkout passed all eight ARM60 interpreter known-answer tests.
 
 The CUE/BIN in `Original Media/Doctor Hauzer (Japan).zip` passed the archive and disc-copy checks. The disc has 366 files, including 36 with AIF headers. The two game AIFs produced 1,112 `launchme` and 199 `sramtools` function entries, with zero discovery problems. Using six or seven seeds produced the same set of `launchme` entry addresses on the pinned toolkit. An instruction cross-check over every unique word marked as code by discovery found agreement with Capstone on all 44,951 words in `launchme` and all 14,037 in `sramtools`, with zero ARMv3 refusals. This measures decoding agreement over the discovered code. The function inventories and tool output are in the ignored `build/coverage-audit/reports/` directory. Strict gameplay coverage and headset acceptance are pending.
 
-For a second function-discovery pass, [Ghidra Headless Analyzer](https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/RuntimeScripts/support/analyzeHeadlessREADME.md) can import big-endian ARM binaries and export function addresses for `3dokit.recomp.discover --against`. Validate section boundaries and entry addresses against [3DO AIF format documentation](https://3dodev.com/documentation/file_formats/sdk/3do_aif_header). [RetroGhidra](https://github.com/hippietrail/RetroGhidra) advertises a RISC OS AIF loader, so its suitability for the 3DO variant needs checking. Ghidra was not run in this pass.
+## Independent function-entry comparison
+
+Ran Ghidra 12.2 Headless on the two game AIFs and the two boot utilities. The raw imports used the linked base of zero, bytes through the AIF relocation stub, and only the boot entry targets read from each AIF header. Ghidra's closest big-endian ARM mode is ARMv4. The guest is ARMv3, so use the ARM60 decoder to check candidate instructions. The local scripts export function addresses and reference metadata. [Ghidra Headless Analyzer](https://github.com/NationalSecurityAgency/ghidra/blob/master/Ghidra/RuntimeScripts/support/analyzeHeadlessREADME.md) · [3DO AIF format](https://3dodev.com/documentation/file_formats/sdk/3do_aif_header)
+
+| AIF image | 3dokit entries | Ghidra entries | Shared entries | 3dokit only | Ghidra only |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `launchme` | 1,112 | 1,002 | 980 | 132 | 22 |
+| `sramtools` | 199 | 178 | 161 | 38 | 17 |
+| `LMADM` | 65 | 75 | 57 | 8 | 18 |
+| `FORMAT` | 35 | 48 | 30 | 5 | 18 |
+
+Of the 75 Ghidra-only entries, 27 occur in the AIF header, two are unconditional branch targets within existing 3dokit function bodies, and 45 had no incoming Ghidra reference. The remaining entry, `sramtools+0x400`, has data and parameter references. No Ghidra-only entry had a direct call from discovered 3dokit code or matched a relocation value. The static evidence does not establish whether the unreferenced candidates or the `sramtools` pointer are reached by indirect execution. Keep them open for the runtime audit.
+
+The historical 3dokit revision `5d23270` reproduced 1,109 `launchme` entries with the historical six seeds and found 1,110 with seven. The pinned revision `d04785d` found 1,112 with either seed set. It preserved all entries found by the historical seven-seed run and added two. The pinned revision also added one entry each in `LMADM` and `FORMAT`; the `sramtools` entry set was identical.
+
+The detailed comparisons, incoming-reference tables, and headless logs are under the ignored `build/coverage-audit/reports/` directory. The Ghidra import and export scripts are under `build/coverage-audit/ghidra-scripts/`. Static comparison has produced an unresolved-candidate list. The remaining acceptance gate is runtime evidence through the ending and save-manager paths.
