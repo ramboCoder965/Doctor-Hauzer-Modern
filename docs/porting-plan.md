@@ -45,6 +45,13 @@ Close this gate with a pinned coverage report, a strict replay through the endin
 - **Fallback if native integration stalls.** Try the shared Android ARM64 build under Lepton with Frame-specific bindings and storage paths. Verify launch, import, audio, and lifecycle in that container before adopting it. Valve also supports Windows x86 through Proton and FEX, which can serve as a diagnostic comparison. PC streaming is an additional path and has its own smoke test. [Steam Frame developer overview](https://partner.steamgames.com/doc/steamhardware/steamframe) · [Valve's standalone execution options](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility)
 - Test launch from the Steam interface with the PC disconnected, then confirm the seated display, controller-only operation, suspend/resume, local saves, and sustained frame pacing on device. Use Valve's deployment and review guidance if a Steam release is in scope. [Loading games on Steam Frame](https://partner.steamgames.com/doc/steamhardware/steamframe/loadgames) · [Standalone compatibility review](https://partner.steamgames.com/doc/steamhardware/steamframe/compat)
 
+## Optional English localization
+
+- Default to Japanese and offer English in the host settings on all four targets. Persist the selection in host preferences independently of the original save. Keep the Japanese disc-backed path available so it remains the reference for gameplay and visual parity.
+- Start by inventorying text surfaces and their rendering paths. Track guest-drawn menus, interaction messages, and subtitles separately from text baked into graphics or movies. The [upstream notes](../TODO.md) identify the guest subtitle font as distinct from the Portfolio font. Verify each surface on-device before deciding where to apply translations.
+- Store reviewed English strings in an optional resource pack keyed by stable message or scene identifiers. Use a separate host font for English and test wrapping against the original display size. For pre-rendered video, prototype timed English subtitle overlays against the playback clock. Validate fallback to Japanese for missing entries and make an English coverage checklist before labeling the option complete.
+- Check both languages on the desktop and headset frontends, including menu navigation, subtitle timing, save and Continue, and text legibility on the virtual screen. Verify that switching languages preserves game progress.
+
 ## Acceptance and order of work
 
 | Milestone | Evidence required |
@@ -80,3 +87,13 @@ Of the 75 Ghidra-only entries, 27 occur in the AIF header, two are unconditional
 The historical 3dokit revision `5d23270` reproduced 1,109 `launchme` entries with the historical six seeds and found 1,110 with seven. The pinned revision `d04785d` found 1,112 with either seed set. It preserved all entries found by the historical seven-seed run and added two. The pinned revision also added one entry each in `LMADM` and `FORMAT`; the `sramtools` entry set was identical.
 
 The detailed comparisons, incoming-reference tables, and headless logs are under the ignored `build/coverage-audit/reports/` directory. The Ghidra import and export scripts are under `build/coverage-audit/ghidra-scripts/`. Static comparison has produced an unresolved-candidate list. The remaining acceptance gate is runtime evidence through the ending and save-manager paths.
+
+## Original-disc runtime trace
+
+The replacement BIOS files passed MAME's Japanese FZ-10 ROM verification. MAME's program-counter samples were identical with and without the disc mounted in a 15-second smoke run. [MAME Lua scripting](https://docs.mamedev.org/luascript/index.html) provided the samples, which did not establish that MAME had entered the game.
+
+The [Opera emulator core](https://github.com/libretro/opera-libretro) at `ad9d717`, using the supplied stock Japanese FZ-1 BIOS and Kanji ROM, entered the game. A local, headless harness located the loaded `launchme` image using three matching code windows and recorded guest instruction addresses within that image. The scripted run reached the title, opening, menu, prologue, and first room. It recorded 21,366 unique addresses and hit 618 of 1,112 3dokit entry addresses. Four executed addresses outside the 3dokit code map belong to the AIF header. All other observed addresses in the image fell within the known static code map.
+
+Separate input schedules opened Operation, opened Continue with five empty slots, and saved the first-room state into slot 1 through the inventory. A fresh Opera process loaded a copy of that NVRAM and used Continue to restore the first room from slot 1. The first-room and reload traces together recorded 22,251 distinct instruction addresses and hit 637 of 1,112 3dokit entry addresses. The same four AIF header instructions were the only observed addresses outside the static code map. The three runs targeting `sramtools` (Operation, empty Continue, and inventory save) did not observe a loaded image for that utility.
+
+The address sets and run logs are in `build/coverage-audit/reports/`. The controller schedules and harness are in `build/coverage-audit/opera-run/`. Later rooms and the ending remain outside the recorded route.
