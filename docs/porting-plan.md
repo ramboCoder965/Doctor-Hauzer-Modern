@@ -99,4 +99,14 @@ Separate input schedules opened Operation, opened Continue with five empty slots
 
 A repeatable input schedule restored the first-room emulator checkpoint and entered the second room. The CD read trace covered all 145 sectors of one disc copy of `room002.bin`, and the rendered frame showed the new room. The combined runtime inventory now contains 22,834 distinct instruction addresses and hits 656 of 1,112 3dokit entry addresses. Only the four known AIF header instructions fell outside the static code map. [Doctor Hauzer walkthrough](https://gamefaqs.gamespot.com/3do/584340-doctor-hauzer/faqs/2610)
 
-The address sets and run logs are in `build/coverage-audit/reports/`. The controller schedules, including `room002-input.json`, and local emulator checkpoints are in `build/coverage-audit/opera-run/`. Later rooms and the ending remain outside the recorded route.
+Three more replays collected and used the clock key, crossed the pit room by its side door, and moved the flower to open the passage through the painting. The CD trace read all sectors of one copy of each destination room file.
+
+| Destination file | Disc copy start sector | Sectors read |
+| --- | ---: | ---: |
+| `room003.bin` | 111,272 | 119 of 119 |
+| `room005.bin` | 111,578 | 129 of 129 |
+| `room006.bin` | 111,433 | 102 of 102 |
+
+The combined traces through the room 006 checkpoint cover 24,417 unique `launchme` instruction addresses and 696 of 1,112 discovered entries. A separate room 003 pit replay reached Game Over and increased the combined totals to 24,636 addresses and 712 entries. The four known AIF header instructions remain the only observed addresses outside the 3dokit code map. The ending and the `sramtools` launch remain unverified.
+
+The address sets and run logs are in `build/coverage-audit/reports/`. The controller schedules and local emulator checkpoints are in `build/coverage-audit/opera-run/`. See the [handoff](../HANDOFF.md#resume-the-runtime-audit) for the replay commands and latest checkpoint.

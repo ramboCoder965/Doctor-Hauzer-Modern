@@ -23,28 +23,44 @@ The Opera traces verified boot, the title and opening, the first room, save to s
 
 ## Resume the runtime audit
 
+The latest Opera route uses the clock key in room 002, crosses room 003, and opens the passage through the painting in room 005. Sector reads confirm entry into rooms 003, 005, and 006. A separate replay from the room 003 checkpoint reached Game Over at the pit. The combined inventory now covers 24,636 unique `launchme` instruction addresses and 712 of 1,112 discovered entries. The same four AIF header instructions are the only addresses outside the static code map.
+
 Local paths are relative to the checkout. They should remain available when chat context is cleared.
 
 | Path under `build/coverage-audit/` | Purpose |
 | --- | --- |
+| `opera-run/room005-exit.state` | Latest continuation checkpoint after entering room 006. |
+| `opera-run/room002-exit-input.json`, `room003-exit-input.json`, and `room005-exit-input.json` in `opera-run/` | Replays for the route from room 002 to 006. |
+| `opera-run/room003-pit-input.json` | Separate Game Over branch. Replay for 1,450 frames from `room002-exit.state`. |
+| `reports/opera-room006-coverage.txt` and `reports/opera-through-room006-room-reads.tsv` | Latest coverage summary and verified room file reads. |
+| `reports/opera-through-room006-launchme-offsets.tsv` | Combined address set, including the pit branch, to extend with later runs. |
 | `opera-run/room002.state` | Tested continuation checkpoint after entering room 002. |
 | `opera-run/first-room.state` and `opera-run/room002-input.json` | Starting checkpoint and recorded controller sequence into room 002. |
 | `opera-run/audit-opera.py` | Headless driver for the locally instrumented Opera build at `ad9d717`. Supports button schedules, snapshots, and saving or restoring a checkpoint. |
 | `opera-run/compare-execution.py` | Compares runtime instruction addresses with `3dokit` and Ghidra metadata. |
 | `reports/opera-room002-coverage.txt` and `reports/opera-room002-sectors.tsv` | Last coverage summary and disc sector evidence. |
-| `reports/opera-through-room002-launchme-offsets.tsv` | Combined address set to extend with later runs. |
+| `reports/opera-through-room002-launchme-offsets.tsv` | Combined baseline before the later room replays. |
 | `reports/function-comparison.txt` and `reports/ghidra-candidate-triage.txt` | Static comparison and reference evidence for unresolved candidates. |
 
-Replay the verified second-room transition from the checkout:
+Replay the route from the existing room 002 checkpoint:
 
 ```sh
-audit="$PWD/build/coverage-audit"
-PYTHONPATH="$PWD" python3 "$audit/opera-run/audit-opera.py" \
-  --frames 3020 --tag handoff-room002 \
-  --load-state "$audit/opera-run/first-room.state" \
-  --pad "$audit/opera-run/room002-input.json" --snapshots 3000
+run="$PWD/build/coverage-audit/opera-run"
+export PYTHONPATH="$PWD" PYTHONIOENCODING=utf-8
+python3 "$run/audit-opera.py" \
+  --frames 9880 --tag replay-room002-exit \
+  --load-state "$run/room002.state" --save-state "$run/replay-room002-exit.state" \
+  --pad "$run/room002-exit-input.json" --snapshots 9879
+python3 "$run/audit-opera.py" \
+  --frames 1450 --tag replay-room003-exit \
+  --load-state "$run/replay-room002-exit.state" --save-state "$run/replay-room003-exit.state" \
+  --pad "$run/room003-exit-input.json" --snapshots 1449
+python3 "$run/audit-opera.py" \
+  --frames 9650 --tag replay-room005-exit \
+  --load-state "$run/replay-room003-exit.state" --save-state "$run/replay-room005-exit.state" \
+  --pad "$run/room005-exit-input.json" --snapshots 9649
 ```
 
 Use the verified stock Japanese FZ-1 BIOS pair `panafz1j.bin` and `panafz1j-kanji.bin` from `Original Media/BIOS` for Opera. MAME verified the Japanese FZ-10 pair, but its smoke test did not establish game execution.
 
-Continue from `room002.state`. Record controller intervals and new checkpoints as later rooms are reached, then merge the address sets and compare to the `3dokit` inventory. Verify a complete path to the ending and branch coverage separately. The actual `sramtools` launch remains open. Operation, empty Continue, and inventory save did not observe that module loading. Native desktop reproducibility and headset bring-up remain in the [porting plan](docs/porting-plan.md).
+Continue from `room005-exit.state`. Record controller intervals and new checkpoints as later rooms are reached, then merge the address sets and compare to the `3dokit` inventory. Verify a complete path to the ending and branch coverage separately. The actual `sramtools` launch remains open. Operation, empty Continue, and inventory save did not observe that module loading. Native desktop reproducibility and headset bring-up remain in the [porting plan](docs/porting-plan.md).
