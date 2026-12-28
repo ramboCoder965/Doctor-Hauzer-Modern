@@ -36,7 +36,7 @@ Local paths are relative to the checkout. They should remain available when chat
 | `reports/opera-through-room006-launchme-offsets.tsv` | Combined address set, including the pit branch, to extend with later runs. |
 | `opera-run/room002.state` | Tested continuation checkpoint after entering room 002. |
 | `opera-run/first-room.state` and `opera-run/room002-input.json` | Starting checkpoint and recorded controller sequence into room 002. |
-| `opera-run/audit-opera.py` | Headless driver for the locally instrumented Opera build at `ad9d717`. Supports button schedules, snapshots, and saving or restoring a checkpoint. |
+| `opera-run/log.so` | Logger loaded by the [tracked headless driver](tools/audit_opera.py). |
 | `opera-run/compare-execution.py` | Compares runtime instruction addresses with `3dokit` and Ghidra metadata. |
 | `reports/opera-room002-coverage.txt` and `reports/opera-room002-sectors.tsv` | Last coverage summary and disc sector evidence. |
 | `reports/opera-through-room002-launchme-offsets.tsv` | Combined baseline before the later room replays. |
@@ -46,20 +46,38 @@ Replay the route from the existing room 002 checkpoint:
 
 ```sh
 run="$PWD/build/coverage-audit/opera-run"
-export PYTHONPATH="$PWD" PYTHONIOENCODING=utf-8
-python3 "$run/audit-opera.py" \
-  --frames 9880 --tag replay-room002-exit \
-  --load-state "$run/room002.state" --save-state "$run/replay-room002-exit.state" \
+tag="replay-$(date +%s)-$$"
+export PYTHONIOENCODING=utf-8
+python3 tools/audit_opera.py \
+  --frames 9880 --tag "$tag-room002-exit" \
+  --load-state "$run/room002.state" --save-state "$run/$tag-room002-exit.state" \
   --pad "$run/room002-exit-input.json" --snapshots 9879
-python3 "$run/audit-opera.py" \
-  --frames 1450 --tag replay-room003-exit \
-  --load-state "$run/replay-room002-exit.state" --save-state "$run/replay-room003-exit.state" \
+python3 tools/audit_opera.py \
+  --frames 1450 --tag "$tag-room003-exit" \
+  --load-state "$run/$tag-room002-exit.state" --save-state "$run/$tag-room003-exit.state" \
   --pad "$run/room003-exit-input.json" --snapshots 1449
-python3 "$run/audit-opera.py" \
-  --frames 9650 --tag replay-room005-exit \
-  --load-state "$run/replay-room003-exit.state" --save-state "$run/replay-room005-exit.state" \
+python3 tools/audit_opera.py \
+  --frames 9650 --tag "$tag-room005-exit" \
+  --load-state "$run/$tag-room003-exit.state" --save-state "$run/$tag-room005-exit.state" \
   --pad "$run/room005-exit-input.json" --snapshots 9649
 ```
+
+Each test starts with fresh NVRAM unless it restores a checkpoint or you pass `--load-nvram` to seed the run from an existing Opera save. Tags are unique so a repeated command cannot overwrite the prior run. Input intervals use zero-based frame indices and exclude the end frame.
+
+To recreate the Linux audit core in a fresh workspace:
+
+```sh
+audit="$PWD/build/coverage-audit"
+core="$audit/tools/opera-libretro"
+mkdir -p "$audit/tools" "$audit/opera-run"
+git clone https://github.com/libretro/opera-libretro.git "$core"
+git -C "$core" checkout --detach ad9d717a44076282f059830ddf52f716bbd844d2
+git -C "$core" apply --unidiff-zero "$PWD/tools/opera-audit.patch"
+make -C "$core"
+cc -shared -fPIC tools/opera_audit_log.c -o "$audit/opera-run/log.so"
+```
+
+Put the local CUE/BIN in `build/coverage-audit/media/` and the extracted AIF files in `build/coverage-audit/inputs/` as `launchme` and `sramtools`. The instrumented core records addresses and sector numbers.
 
 Use the verified stock Japanese FZ-1 BIOS pair `panafz1j.bin` and `panafz1j-kanji.bin` from `Original Media/BIOS` for Opera. MAME verified the Japanese FZ-10 pair, but its smoke test did not establish game execution.
 

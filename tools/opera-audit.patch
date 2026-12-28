@@ -1,0 +1,43 @@
+diff --git a/libopera/opera_arm.c b/libopera/opera_arm.c
+index 22ab41a..a352ccb 100644
+--- a/libopera/opera_arm.c
++++ b/libopera/opera_arm.c
+@@ -1654,0 +1655,18 @@ static const int is_logic[] =
++/* Local execution-address audit. The frontend selects a verified guest image region. */
++static uint32_t audit_base;
++static uint32_t audit_size;
++static uint8_t audit_hits[0x40000 / 4];
++
++__attribute__((visibility("default"))) void
++retro_audit_region(uint32_t base, uint32_t size)
++{
++  audit_base = base;
++  audit_size = size <= 0x40000 ? size : 0;
++}
++
++__attribute__((visibility("default"))) const uint8_t *
++retro_audit_hits(void)
++{
++  return audit_hits;
++}
++
+@@ -1666,0 +1685,2 @@ opera_arm_execute(void)
++  if(CPU.USER[15] - audit_base < audit_size)
++    audit_hits[(CPU.USER[15] - audit_base) >> 2] = 1;
+diff --git a/libretro.c b/libretro.c
+index cd66905..73ae47e 100644
+--- a/libretro.c
++++ b/libretro.c
+@@ -174,0 +175,9 @@ cdimage_set_sector(const uint32_t sector_)
++/* Local audit: record sectors read without storing sector contents. */
++static uint8_t audit_sectors[131072];
++
++__attribute__((visibility("default"))) const uint8_t *
++retro_audit_sectors(void)
++{
++  return audit_sectors;
++}
++
+@@ -179,0 +189,2 @@ cdimage_read_sector(void  *buf_,
++  if(CDIMAGE_SECTOR < sizeof(audit_sectors))
++    audit_sectors[CDIMAGE_SECTOR] = 1;
