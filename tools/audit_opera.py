@@ -4,18 +4,16 @@ import ctypes as ct
 import hashlib
 from importlib import import_module
 import json
-import os
 from pathlib import Path
-import re
 import shutil
 import sys
-from tempfile import NamedTemporaryFile
+from audit_artifacts import AUDIT_ROOT, CHECKOUT, TAG_PATTERN, write_output
 
-CHECKOUT = Path(__file__).resolve().parents[1]
 BUTTONS = {"b": 0, "x": 2, "start": 3, "up": 4, "down": 5, "left": 6, "right": 7, "a": 1, "c": 8, "l": 10, "r": 11}
 MAX_CODE_BYTES = 0x40000
 MAX_SECTORS = 131072
 NVRAM_PATH = Path("opera/shared/nvram.0.srm")
+NVRAM_BYTES = 32768
 
 
 def read_presses(path, frames):
@@ -37,24 +35,10 @@ def read_presses(path, frames):
     return presses
 
 
-def write_output(path, data, *, replace=True):
-    output = NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False)
-    temporary_path = Path(output.name)
-    try:
-        with output:
-            output.write(data)
-        if replace:
-            temporary_path.replace(path)
-        else:
-            os.link(temporary_path, path)
-    finally:
-        temporary_path.unlink(missing_ok=True)
-
-
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--frames", type=int, required=True)
 parser.add_argument("--tag", required=True)
-parser.add_argument("--audit-root", type=Path, default=CHECKOUT / "build/coverage-audit")
+parser.add_argument("--audit-root", type=Path, default=AUDIT_ROOT)
 parser.add_argument("--bios-dir", type=Path, default=CHECKOUT.parent / "Original Media/BIOS")
 parser.add_argument("--pad", type=Path)
 parser.add_argument("--module", choices=("launchme", "sramtools"), default="launchme")
@@ -65,14 +49,17 @@ parser.add_argument("--snapshots", type=int, nargs="*")
 args = parser.parse_args()
 if args.frames <= 0:
     parser.error("--frames must be positive")
-if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args.tag):
+if not TAG_PATTERN.fullmatch(args.tag):
     parser.error("--tag must contain only letters, digits, underscores and hyphens")
 if args.snapshots is not None and any(not 0 <= frame < args.frames for frame in args.snapshots):
     parser.error("--snapshots must refer to frames within the run")
 if args.load_state and args.load_nvram:
     parser.error("choose --load-state or --load-nvram")
-if args.save_state and args.save_state.exists():
-    parser.error(f"checkpoint already exists: {args.save_state}")
+if args.save_state:
+    if args.save_state.exists():
+        parser.error(f"checkpoint already exists: {args.save_state}")
+    if not args.save_state.parent.is_dir():
+        parser.error(f"checkpoint directory does not exist: {args.save_state.parent}")
 try:
     presses = read_presses(args.pad, args.frames)
 except (OSError, ValueError) as error:
@@ -88,6 +75,8 @@ for path in (cue, core_path, logger_path, image_path, BIOS / "panafz1j.bin", BIO
              args.load_state, args.load_nvram):
     if path is not None and not path.is_file():
         parser.error(f"required file is missing: {path}")
+if args.load_nvram and args.load_nvram.stat().st_size != NVRAM_BYTES:
+    parser.error(f"expected a {NVRAM_BYTES}-byte Opera NVRAM file: {args.load_nvram}")
 
 sys.path.insert(0, str(CHECKOUT))
 AIF = import_module("3dokit.aif").AIF

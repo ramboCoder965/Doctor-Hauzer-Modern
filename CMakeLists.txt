@@ -61,11 +61,14 @@ if(BUILD_TESTING AND NOT HAUZER_GENERATED_SOURCE)
     TIMEOUT 120)
   add_test(NAME arm60_native_vectors
     COMMAND selftest "${generated_dir}/selftest/optest.txt")
+  add_test(NAME audit_tools_checks
+    COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+      -s "${CMAKE_CURRENT_SOURCE_DIR}/tools" -p test_audit_tools.py)
   add_test(NAME desktop_boot_smoke
     COMMAND pfboot "${synthetic_image}" --max-calls 100 --trace 0)
   add_test(NAME desktop_allocator_smoke
     COMMAND pfboot "${synthetic_image}" --memtest "${memtest_dir}" --ops 1000 --seed 7)
-  set_tests_properties(arm60_native_vectors desktop_boot_smoke
+  set_tests_properties(arm60_native_vectors audit_tools_checks desktop_boot_smoke
     desktop_allocator_smoke PROPERTIES TIMEOUT 120)
 
   if(HAUZER_WITH_SDL)

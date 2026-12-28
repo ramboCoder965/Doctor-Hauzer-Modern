@@ -109,6 +109,10 @@ Three more replays collected and used the clock key, crossed the pit room by its
 | `room005.bin` | 111,578 | 129 of 129 |
 | `room006.bin` | 111,433 | 102 of 102 |
 
-The combined traces through the room 006 checkpoint cover 24,417 unique `launchme` instruction addresses and 696 of 1,112 discovered entries. A separate room 003 pit replay reached Game Over and increased the combined totals to 24,636 addresses and 712 entries. The four known AIF header instructions remain the only observed addresses outside the 3dokit code map. The ending and the `sramtools` launch remain unverified.
+The combined traces through the room 006 checkpoint cover 24,417 unique `launchme` instruction addresses and 696 of 1,112 discovered entries. A separate room 003 pit replay reached Game Over and increased the combined totals to 24,636 addresses and 712 entries.
+
+The next replay collected the red key, map, and diary in room 006, then used the corridor switch in room 003 to return to room 002. A separate replay used the red key and read all 154 sectors of `room007.bin` starting at sector 109,587. The cumulative inventory contains 25,171 instruction addresses and 719 entries. The four known AIF header instructions remain the only observed addresses outside the 3dokit code map.
+
+The repeated Continue trace restored the first room and read none of the 34 sectors of `sramtools`. The static reference to its pathname at `launchme+0x1368` marks the upper boundary of the preceding NVRAM pathname. The backward loads copy that preceding pathname. The ending and a route that launches `sramtools` remain unverified.
 
 The address sets and run logs are in `build/coverage-audit/reports/`. The controller schedules and local emulator checkpoints are in `build/coverage-audit/opera-run/`. See the [handoff](../HANDOFF.md#resume-the-runtime-audit) for the replay commands and latest checkpoint.

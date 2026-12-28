@@ -23,21 +23,25 @@ The Opera traces verified boot, the title and opening, the first room, save to s
 
 ## Resume the runtime audit
 
-The latest Opera route uses the clock key in room 002, crosses room 003, and opens the passage through the painting in room 005. Sector reads confirm entry into rooms 003, 005, and 006. A separate replay from the room 003 checkpoint reached Game Over at the pit. The combined inventory now covers 24,636 unique `launchme` instruction addresses and 712 of 1,112 discovered entries. The same four AIF header instructions are the only addresses outside the static code map.
+The latest Opera route uses the clock key in room 002, crosses room 003, and opens the passage through the painting in room 005. From room 006 it collects the red key, map, and diary. A switch provides a return route through room 003 into room 002, where the red key opens room 007. The combined inventory, including the separate room 003 pit Game Over, now covers 25,171 unique `launchme` instruction addresses and 719 of 1,112 discovered entries. The same four AIF header instructions are the only addresses outside the static code map.
 
 Local paths are relative to the checkout. They should remain available when chat context is cleared.
 
 | Path under `build/coverage-audit/` | Purpose |
 | --- | --- |
-| `opera-run/room005-exit.state` | Latest continuation checkpoint after entering room 006. |
+| `opera-run/room002-red-door.state` | Latest continuation checkpoint after entering room 007. |
+| `opera-run/room005-exit.state` | Checkpoint at entry to room 006. |
+| `opera-run/room006-switch-loop-input.json` | 28,470-frame replay from `room005-exit.state` through the switch and back to room 002. Its checkpoint is `room006-switch-loop.state`. |
+| `opera-run/room002-red-door-input.json` | 4,115-frame replay from `room006-switch-loop.state` through the locked door to room 007. |
 | `opera-run/room002-exit-input.json`, `room003-exit-input.json`, and `room005-exit-input.json` in `opera-run/` | Replays for the route from room 002 to 006. |
 | `opera-run/room003-pit-input.json` | Separate Game Over branch. Replay for 1,450 frames from `room002-exit.state`. |
-| `reports/opera-room006-coverage.txt` and `reports/opera-through-room006-room-reads.tsv` | Latest coverage summary and verified room file reads. |
-| `reports/opera-through-room006-launchme-offsets.tsv` | Combined address set, including the pit branch, to extend with later runs. |
+| `reports/opera-room002-red-door-coverage.txt` and `reports/opera-through-red-door-launchme-offsets.tsv` | Latest coverage summary and combined address set. |
+| `reports/opera-room006-coverage.txt` and `reports/opera-through-room006-room-reads.tsv` | Earlier coverage summary and room file reads. |
+| `reports/opera-through-room006-launchme-offsets.tsv` | Earlier combined baseline, including the pit branch. |
 | `opera-run/room002.state` | Tested continuation checkpoint after entering room 002. |
 | `opera-run/first-room.state` and `opera-run/room002-input.json` | Starting checkpoint and recorded controller sequence into room 002. |
 | `opera-run/log.so` | Logger loaded by the [tracked headless driver](tools/audit_opera.py). |
-| `opera-run/compare-execution.py` | Compares runtime instruction addresses with `3dokit` and Ghidra metadata. |
+| `opera-run/compare-execution.py` | Compares runtime instruction addresses with `3dokit` and Ghidra metadata. Use the [tracked summary tool](tools/summarize_audit.py) to merge address sets and map disc reads to room files. |
 | `reports/opera-room002-coverage.txt` and `reports/opera-room002-sectors.tsv` | Last coverage summary and disc sector evidence. |
 | `reports/opera-through-room002-launchme-offsets.tsv` | Combined baseline before the later room replays. |
 | `reports/function-comparison.txt` and `reports/ghidra-candidate-triage.txt` | Static comparison and reference evidence for unresolved candidates. |
@@ -60,6 +64,14 @@ python3 tools/audit_opera.py \
   --frames 9650 --tag "$tag-room005-exit" \
   --load-state "$run/$tag-room003-exit.state" --save-state "$run/$tag-room005-exit.state" \
   --pad "$run/room005-exit-input.json" --snapshots 9649
+python3 tools/audit_opera.py \
+  --frames 28470 --tag "$tag-room006-switch-loop" \
+  --load-state "$run/$tag-room005-exit.state" --save-state "$run/$tag-room006-switch-loop.state" \
+  --pad "$run/room006-switch-loop-input.json" --snapshots 28469
+python3 tools/audit_opera.py \
+  --frames 4115 --tag "$tag-room002-red-door" \
+  --load-state "$run/$tag-room006-switch-loop.state" --save-state "$run/$tag-room002-red-door.state" \
+  --pad "$run/room002-red-door-input.json" --snapshots 4114
 ```
 
 Each test starts with fresh NVRAM unless it restores a checkpoint or you pass `--load-nvram` to seed the run from an existing Opera save. Tags are unique so a repeated command cannot overwrite the prior run. Input intervals use zero-based frame indices and exclude the end frame.
@@ -81,4 +93,4 @@ Put the local CUE/BIN in `build/coverage-audit/media/` and the extracted AIF fil
 
 Use the verified stock Japanese FZ-1 BIOS pair `panafz1j.bin` and `panafz1j-kanji.bin` from `Original Media/BIOS` for Opera. MAME verified the Japanese FZ-10 pair, but its smoke test did not establish game execution.
 
-Continue from `room005-exit.state`. Record controller intervals and new checkpoints as later rooms are reached, then merge the address sets and compare to the `3dokit` inventory. Verify a complete path to the ending and branch coverage separately. The actual `sramtools` launch remains open. Operation, empty Continue, and inventory save did not observe that module loading. Native desktop reproducibility and headset bring-up remain in the [porting plan](docs/porting-plan.md).
+Continue from `room002-red-door.state`. Record controller intervals and new checkpoints as later rooms are reached, then merge the address sets and compare to the `3dokit` inventory. Verify a complete path to the ending and branch coverage separately. The `sramtools` launch remains unverified. Its apparent pathname reference at `launchme+0x1368` marks the end of the preceding NVRAM pathname copied by the routine. The original-disc Continue replay read none of the utility's sectors. Native Windows validation and headset bring-up remain in the [porting plan](docs/porting-plan.md).
