@@ -47,10 +47,11 @@ Close this gate with a pinned coverage report, a strict replay through the endin
 
 ## Optional English localization
 
-- Default to Japanese and offer English in the host settings on all four targets. Persist the selection in host preferences independently of the original save. Keep the Japanese disc-backed path available so it remains the reference for gameplay and visual parity.
+- On first launch, show a language picker before starting the game. Label the options **日本語** and **English**, with Japanese initially highlighted. Use the same flow on all four targets, with keyboard and gamepad support on desktop and tracked-controller support on headsets.
+- Save the confirmed choice in host preferences independently of the original save. On subsequent launches, start in the saved language. Let players change it under **Language** in host settings. Keep the Japanese disc-backed path as the gameplay and visual parity reference.
 - Start by inventorying text surfaces and their rendering paths. Track guest-drawn menus, interaction messages, and subtitles separately from text baked into graphics or movies. The [upstream notes](../TODO.md) identify the guest subtitle font as distinct from the Portfolio font. Verify each surface on-device before deciding where to apply translations.
 - Store reviewed English strings in an optional resource pack keyed by stable message or scene identifiers. Use a separate host font for English and test wrapping against the original display size. For pre-rendered video, prototype timed English subtitle overlays against the playback clock. Validate fallback to Japanese for missing entries and make an English coverage checklist before labeling the option complete.
-- Check both languages on the desktop and headset frontends, including menu navigation, subtitle timing, save and Continue, and text legibility on the virtual screen. Verify that switching languages preserves game progress.
+- Check both languages on the desktop and headset frontends, including menu navigation, subtitle timing, save and Continue, and text legibility on the virtual screen. Test the picker with a fresh profile, relaunch with each choice saved, and verify that switching languages in settings preserves game progress.
 
 ## Acceptance and order of work
 
