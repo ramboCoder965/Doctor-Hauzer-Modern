@@ -70,6 +70,8 @@ Start with the desktop build entry point and the executable coverage audit. Extr
 
 The Linux x86-64 checkout passed all eight ARM60 interpreter known-answer tests. The ARM and Portfolio runtime, CLI, and SDL window compiled with Clang 21 and SDL 3.2.28. After building Capstone 5.0.6 from its upstream source, the native synthetic C++ self-test also passed all 10,580 vectors.
 
+The project-level `desktop-headless` and `desktop-sdl` presets pass the synthetic tests on Linux x86-64, including Portfolio boot and a 1,000-operation allocator run. The SDL preset also passed startup and shutdown with dummy video and audio. The headless tests passed AddressSanitizer and UndefinedBehaviorSanitizer with leak detection disabled because LeakSanitizer cannot run under this sandbox. The existing generated-source option was checked with an independently generated synthetic project. Windows and real desktop display testing are pending.
+
 The CUE/BIN in `Original Media/Doctor Hauzer (Japan).zip` passed the archive and disc-copy checks. The disc has 366 files, including 36 with AIF headers. The two game AIFs produced 1,112 `launchme` and 199 `sramtools` function entries, with zero discovery problems. Using six or seven seeds produced the same set of `launchme` entry addresses on the pinned toolkit. An instruction cross-check over every unique word marked as code by discovery found agreement with Capstone on all 44,951 words in `launchme` and all 14,037 in `sramtools`, with zero ARMv3 refusals. This measures decoding agreement over the discovered code. The function inventories and tool output are in the ignored `build/coverage-audit/reports/` directory. Strict gameplay coverage and headset acceptance are pending.
 
 ## Independent function-entry comparison

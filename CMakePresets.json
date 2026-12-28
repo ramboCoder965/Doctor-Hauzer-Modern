@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "configurePresets": [
+    {
+      "name": "desktop-headless",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/desktop-headless",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "HAUZER_WITH_SDL": "OFF"
+      }
+    },
+    {
+      "name": "desktop-sdl",
+      "inherits": "desktop-headless",
+      "binaryDir": "${sourceDir}/build/desktop-sdl",
+      "cacheVariables": {
+        "HAUZER_WITH_SDL": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "desktop-headless",
+      "configurePreset": "desktop-headless"
+    },
+    {
+      "name": "desktop-sdl",
+      "configurePreset": "desktop-sdl"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "desktop-headless",
+      "configurePreset": "desktop-headless",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "desktop-sdl",
+      "configurePreset": "desktop-sdl",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

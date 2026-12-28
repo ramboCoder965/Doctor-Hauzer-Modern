@@ -98,6 +98,30 @@ build/recomp-build/selftest build/recomp/selftest/*.txt
 build/recomp-build/pfboot build/disc --boot --trace 1 --max-calls 5000 --nvram build/nvram
 ```
 
+### Desktop build verification
+
+Use CMake 3.20 or newer, Ninja, Clang, and an initialized `3dokit` submodule.
+The headless and SDL3 presets generate a synthetic module and check the
+interpreter, native instruction vectors, runtime boot, and allocator without
+a disc or BIOS. The SDL3 preset also checks window startup and shutdown using
+SDL's dummy video and audio drivers.
+
+```sh
+python -m pip install -r requirements-desktop.txt
+cmake --preset desktop-headless
+cmake --build --preset desktop-headless
+ctest --preset desktop-headless
+```
+
+Use `desktop-sdl` for all three CMake and CTest commands to build the window.
+That preset requires an SDL3 development package (3.2 or newer).
+Set `-DPython3_EXECUTABLE=/path/to/python` when configuring to select the
+Python environment containing Capstone.
+
+For an existing 3dokit generated project, pass
+`-DHAUZER_GENERATED_SOURCE=build/recomp` when configuring a separate build
+directory with `-B`. The compiled tools are under its `runtime/` directory.
+
 ## Status
 
 **Session 1**: the repository, the disc read by the kit (366 files, every
