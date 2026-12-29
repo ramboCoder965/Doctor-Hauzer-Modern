@@ -1,15 +1,31 @@
 import json
 from pathlib import Path
+from struct import unpack_from
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 from audit_artifacts import write_output
+from make_low_space_nvram import low_space_volume
 from summarize_audit import read_trace
 
 
 class AuditToolsTest(unittest.TestCase):
+    def test_synthetic_low_space_volume_has_consistent_links(self):
+        data = low_space_volume()
+        self.assertEqual(len(data), 32768)
+        anchor, = unpack_from(">I", data, 0x64)
+        _, file_start, free_start, header, _ = unpack_from(">5I", data, anchor)
+        self.assertEqual(anchor + header, file_start)
+        _, following, preceding, file_blocks, file_header, length = unpack_from(">6I", data, file_start)
+        self.assertEqual((following, preceding), (free_start, anchor))
+        self.assertEqual(file_start + file_blocks, free_start)
+        self.assertEqual(file_header + length, file_blocks)
+        _, following, preceding, free_blocks, _ = unpack_from(">5I", data, free_start)
+        self.assertEqual((following, preceding, free_blocks), (anchor, file_start, 128))
+        self.assertEqual(free_start + free_blocks, len(data))
+
     def test_checkpoint_cannot_overwrite_an_existing_file(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "test.state"

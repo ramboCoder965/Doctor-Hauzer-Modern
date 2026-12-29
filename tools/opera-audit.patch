@@ -1,8 +1,8 @@
 diff --git a/libopera/opera_arm.c b/libopera/opera_arm.c
-index 22ab41a..a352ccb 100644
+index 22ab41a..2d4d7ea 100644
 --- a/libopera/opera_arm.c
 +++ b/libopera/opera_arm.c
-@@ -1654,0 +1655,18 @@ static const int is_logic[] =
+@@ -1654,0 +1655,24 @@ static const int is_logic[] =
 +/* Local execution-address audit. The frontend selects a verified guest image region. */
 +static uint32_t audit_base;
 +static uint32_t audit_size;
@@ -21,7 +21,13 @@ index 22ab41a..a352ccb 100644
 +  return audit_hits;
 +}
 +
-@@ -1666,0 +1685,2 @@ opera_arm_execute(void)
++__attribute__((visibility("default"))) void
++retro_audit_reset_hits(void)
++{
++  memset(audit_hits,0,sizeof(audit_hits));
++}
++
+@@ -1666,0 +1691,2 @@ opera_arm_execute(void)
 +  if(CPU.USER[15] - audit_base < audit_size)
 +    audit_hits[(CPU.USER[15] - audit_base) >> 2] = 1;
 diff --git a/libretro.c b/libretro.c

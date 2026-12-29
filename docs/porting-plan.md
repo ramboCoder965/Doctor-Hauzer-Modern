@@ -113,6 +113,8 @@ The combined traces through the room 006 checkpoint cover 24,417 unique `launchm
 
 The next replay collected the red key, map, and diary in room 006, then used the corridor switch in room 003 to return to room 002. A separate replay used the red key and read all 154 sectors of `room007.bin` starting at sector 109,587. The cumulative inventory contains 25,171 instruction addresses and 719 entries. The four known AIF header instructions remain the only observed addresses outside the 3dokit code map.
 
-The repeated Continue trace restored the first room and read none of the 34 sectors of `sramtools`. The static reference to its pathname at `launchme+0x1368` marks the upper boundary of the preceding NVRAM pathname. The backward loads copy that preceding pathname. The ending and a route that launches `sramtools` remain unverified.
+The repeated Continue trace restored the first room and read none of the 34 sectors of `sramtools`. The static reference to its pathname at `launchme+0x1368` marks the upper boundary of the preceding NVRAM pathname. The backward loads copy that preceding pathname.
+
+A synthetic NVRAM volume with 128 bytes free triggered the boot warning. Pressing X launched `sramtools` and read all 34 sectors at sector 125,718. The replays verified cancel, deletion of the synthetic filler, recovery of approximately 31 KiB of free space, exit to the title, and creation of a new game save file. Their combined trace covers 5,175 addresses and 121 of 199 discovered utility entries. Only the four AIF header instructions fell outside its static code map. The updated audit runner recorded `launchme` unloading and remapping on the transition. The ending remains unverified.
 
 The address sets and run logs are in `build/coverage-audit/reports/`. The controller schedules and local emulator checkpoints are in `build/coverage-audit/opera-run/`. See the [handoff](../HANDOFF.md#resume-the-runtime-audit) for the replay commands and latest checkpoint.

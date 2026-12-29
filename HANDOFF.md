@@ -42,11 +42,11 @@ Local paths are relative to the checkout. They should remain available when chat
 | `opera-run/first-room.state` and `opera-run/room002-input.json` | Starting checkpoint and recorded controller sequence into room 002. |
 | `opera-run/log.so` | Logger loaded by the [tracked headless driver](tools/audit_opera.py). |
 | `opera-run/compare-execution.py` | Compares runtime instruction addresses with `3dokit` and Ghidra metadata. Use the [tracked summary tool](tools/summarize_audit.py) to merge address sets and map disc reads to room files. |
-| `reports/opera-room002-coverage.txt` and `reports/opera-room002-sectors.tsv` | Last coverage summary and disc sector evidence. |
+| `reports/opera-room002-coverage.txt` and `reports/opera-room002-sectors.tsv` | Second-room coverage summary and disc sector evidence. |
 | `reports/opera-through-room002-launchme-offsets.tsv` | Combined baseline before the later room replays. |
 | `reports/function-comparison.txt` and `reports/ghidra-candidate-triage.txt` | Static comparison and reference evidence for unresolved candidates. |
 
-Replay the route from the existing room 002 checkpoint:
+These commands replay the route from the existing room 002 checkpoint.
 
 ```sh
 run="$PWD/build/coverage-audit/opera-run"
@@ -76,7 +76,7 @@ python3 tools/audit_opera.py \
 
 Each test starts with fresh NVRAM unless it restores a checkpoint or you pass `--load-nvram` to seed the run from an existing Opera save. Tags are unique so a repeated command cannot overwrite the prior run. Input intervals use zero-based frame indices and exclude the end frame.
 
-To recreate the Linux audit core in a fresh workspace:
+These commands build the Linux audit core in a fresh workspace.
 
 ```sh
 audit="$PWD/build/coverage-audit"
@@ -93,4 +93,23 @@ Put the local CUE/BIN in `build/coverage-audit/media/` and the extracted AIF fil
 
 Use the verified stock Japanese FZ-1 BIOS pair `panafz1j.bin` and `panafz1j-kanji.bin` from `Original Media/BIOS` for Opera. MAME verified the Japanese FZ-10 pair, but its smoke test did not establish game execution.
 
-Continue from `room002-red-door.state`. Record controller intervals and new checkpoints as later rooms are reached, then merge the address sets and compare to the `3dokit` inventory. Verify a complete path to the ending and branch coverage separately. The `sramtools` launch remains unverified. Its apparent pathname reference at `launchme+0x1368` marks the end of the preceding NVRAM pathname copied by the routine. The original-disc Continue replay read none of the utility's sectors. Native Windows validation and headset bring-up remain in the [porting plan](docs/porting-plan.md).
+Continue from `room002-red-door.state`. Record controller intervals and new checkpoints as later rooms are reached, then merge the address sets and compare to the `3dokit` inventory. Verify a complete path to the ending and branch coverage separately. Native Windows validation and headset bring-up remain in the [porting plan](docs/porting-plan.md).
+
+## Replay backup-memory recovery
+
+The low-space warning on boot offers the backup-memory manager on X. The synthetic NVRAM recipe leaves 128 bytes free and contains one disposable file. The input schedule opens the manager, selects the file, confirms deletion with C, and confirms exit back to the title. Run from the checkout with the updated audit core.
+
+```bash
+run="$PWD/build/coverage-audit/opera-run"
+tag="nvram-$(date +%s)-$$"
+python3 tools/make_low_space_nvram.py "$run/$tag.srm"
+printf '%s\n' '[[4900,4940,"x"],[6800,6835,"a"],[7625,7655,"c"],[8150,8190,"x"],[10500,10535,"c"]]' > "$run/$tag-input.json"
+python3 tools/audit_opera.py \
+  --frames 16900 --tag "$tag" --module sramtools --allow-remap \
+  --load-nvram "$run/$tag.srm" --pad "$run/$tag-input.json" \
+  --snapshots 1320 5020 6900 8000 16899
+python3 tools/summarize_audit.py --module sramtools \
+  --file OrgData/program/sramtools "$tag"
+```
+
+Use `--allow-remap` when the target can unload and return during a run. It keeps the last validated instruction bitmap and discards the frame that invalidates the mapping. Capstone is required for the summary. A separate B-press cancellation at the deletion prompt preserved the synthetic file. The report `build/coverage-audit/reports/opera-sramtools-coverage.txt` includes results for both paths.

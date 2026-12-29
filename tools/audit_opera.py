@@ -11,6 +11,7 @@ from audit_artifacts import AUDIT_ROOT, CHECKOUT, TAG_PATTERN, write_output
 
 BUTTONS = {"b": 0, "x": 2, "start": 3, "up": 4, "down": 5, "left": 6, "right": 7, "a": 1, "c": 8, "l": 10, "r": 11}
 MAX_CODE_BYTES = 0x40000
+BITMAP_BYTES = MAX_CODE_BYTES // 4
 MAX_SECTORS = 131072
 NVRAM_PATH = Path("opera/shared/nvram.0.srm")
 NVRAM_BYTES = 32768
@@ -45,6 +46,7 @@ parser.add_argument("--module", choices=("launchme", "sramtools"), default="laun
 parser.add_argument("--load-state", type=Path)
 parser.add_argument("--save-state", type=Path)
 parser.add_argument("--load-nvram", type=Path, help="copy an existing Opera NVRAM into the run")
+parser.add_argument("--allow-remap", action="store_true", help="continue coverage after a guest image unloads")
 parser.add_argument("--snapshots", type=int, nargs="*")
 args = parser.parse_args()
 if args.frames <= 0:
@@ -210,6 +212,11 @@ def word_swapped(data):
 core = ct.CDLL(str(core_path))
 if any(not hasattr(core, name) for name in ("retro_audit_region", "retro_audit_hits", "retro_audit_sectors")):
     parser.error(f"Opera core lacks the audit hooks: {core_path}")
+if args.allow_remap:
+    if not hasattr(core, "retro_audit_reset_hits"):
+        parser.error("--allow-remap requires the core rebuilt with the current audit patch")
+    core.retro_audit_reset_hits.argtypes = []
+    core.retro_audit_reset_hits.restype = None
 set_callback("retro_set_environment", Environment, environment)
 set_callback("retro_set_video_refresh", Video, video)
 set_callback("retro_set_audio_sample", Audio, audio)
@@ -260,6 +267,8 @@ loaded = False
 base = None
 layout = None
 checkpoint = None
+previous_hits = b""
+accepted_hits = 0
 core.retro_init()
 try:
     loaded = core.retro_load_game(ct.byref(GameInfo(str(cue).encode(), None, 0, None)))
@@ -286,26 +295,40 @@ try:
         core.retro_run()
         if video_error is not None:
             raise RuntimeError("could not record the video snapshot") from video_error
-        if frame % 2 == 0:
+        if args.allow_remap or frame % 2 == 0:
+            if base is not None and not all(
+                ct.string_at(memory + base + offset, len(anchor)) == anchor
+                for offset, anchor in zip(offsets, layout)
+            ):
+                core.retro_audit_region(0, 0)
+                if not args.allow_remap:
+                    raise RuntimeError(f"{args.module} mapping changed during collection")
+                # The current frame may include addresses in reused RAM. Keep the
+                # last validated bitmap and start a new one after locating the image.
+                accepted_hits |= int.from_bytes(previous_hits, "little")
+                core.retro_audit_reset_hits()
+                print(f"{args.module} unmapped at {base:#x} on frame {frame}", flush=True)
+                base, layout = None, None
             if base is None:
                 base, layout = locate(ct.string_at(memory, size))
                 if base is not None:
                     core.retro_audit_region(base, image.stub)
                     print(f"{args.module} mapped at {base:#x} on frame {frame}", flush=True)
-            elif not all(ct.string_at(memory + base + offset, len(anchor)) == anchor
-                         for offset, anchor in zip(offsets, layout)):
-                core.retro_audit_region(0, 0)
-                raise RuntimeError(f"{args.module} mapping changed during collection")
+            if args.allow_remap:
+                previous_hits = ct.string_at(core.retro_audit_hits(), BITMAP_BYTES)
         if frame % 1200 == 0:
-            hits = sum(ct.string_at(core.retro_audit_hits(), MAX_CODE_BYTES // 4))
-            print(f"frame={frame} video_sha={video_digest} {args.module}_words={hits}", flush=True)
+            hits = int.from_bytes(ct.string_at(core.retro_audit_hits(), BITMAP_BYTES), "little") | accepted_hits
+            hit_count = hits.to_bytes(BITMAP_BYTES, "little").count(1)
+            print(f"frame={frame} video_sha={video_digest} {args.module}_words={hit_count}", flush=True)
     if args.save_state:
         state_size = core.retro_serialize_size()
         state = ct.create_string_buffer(state_size)
         if not core.retro_serialize(state, state_size):
             raise RuntimeError(f"Could not save {args.save_state}")
         checkpoint = state.raw
-    bitmap = ct.string_at(core.retro_audit_hits(), MAX_CODE_BYTES // 4)
+    bitmap = ct.string_at(core.retro_audit_hits(), BITMAP_BYTES)
+    if args.allow_remap:
+        bitmap = (int.from_bytes(bitmap, "little") | accepted_hits).to_bytes(BITMAP_BYTES, "little")
     sectors = ct.string_at(core.retro_audit_sectors(), MAX_SECTORS)
 finally:
     if loaded:
