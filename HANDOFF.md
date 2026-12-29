@@ -29,7 +29,14 @@ Local paths are relative to the checkout. They should remain available when chat
 
 | Path under `build/coverage-audit/` | Purpose |
 | --- | --- |
-| `opera-run/room010-brass-key.state` | Latest continuation checkpoint, after taking the brass key in room 010. |
+| `opera-run/verify-r11-exit-door300.state` | Continuation checkpoint in the room 004 alcove after returning across the bridge with the axe. |
+| `opera-run/room004-axe-inventory-items-input.json` | From `verify-r11-exit-door300.state`, open the inventory and highlight the axe at frame 795. Replay for 2,220 frames. |
+| `opera-run/room011-axe-acquired.state` | Checkpoint on the far side of the room 011 pit, after taking the axe. |
+| `opera-run/room011-axe-acquired-input.json` | 360-frame replay from `r11-axe104.state` that confirms the axe pickup. |
+| `opera-run/room010-oil-and-exit.state` and `opera-run/room010-oil-and-exit-input.json` | 10,920-frame replay from `room010-brass-key.state` into room 011 with the oil can. |
+| `opera-run/room011-bridge-input.json` | Separate 11,650-frame failure branch from `room010-oil-and-exit.state`. The player falls, returns to the title, and reloads an earlier save in room 004. |
+| `reports/opera-through-room011-return-coverage.txt` and `reports/opera-through-room011-return-launchme-offsets.tsv` | Combined coverage through the room 011 return to the hallway, including the pit failure. |
+| `opera-run/room010-brass-key.state` | Checkpoint after taking the brass key in room 010. |
 | `opera-run/room010-brass-key-input.json` | Brass key replay. Run 2,380 frames from `room004-kitchen.state`. |
 | `opera-run/room004-kitchen.state` | Checkpoint at entry to room 010. |
 | `opera-run/room009-unlock-input.json` and `opera-run/room004-kitchen-input.json` | Replays from the bathroom to the hallway, then to the kitchen. |
@@ -117,7 +124,33 @@ Put the local CUE/BIN in `build/coverage-audit/media/` and the extracted AIF fil
 
 Use the verified stock Japanese FZ-1 BIOS pair `panafz1j.bin` and `panafz1j-kanji.bin` from `Original Media/BIOS` for Opera. MAME verified the Japanese FZ-10 pair, but its smoke test did not establish game execution.
 
-Continue from `room010-brass-key.state`. Record controller intervals and new checkpoints as later rooms are reached, then merge the address sets and compare to the `3dokit` inventory. Verify a complete path to the ending and branch coverage separately. Native Windows validation and headset bring-up remain in the [porting plan](docs/porting-plan.md).
+Replay the successful room 011 sequence from `r11-trueeast118.state`. Run each row as a separate `audit_opera.py` invocation, saving its output checkpoint for the next row. Each schedule is under `opera-run/` with the suffix `-input.json`.
+
+| Schedule | Frames | Result |
+| --- | ---: | --- |
+| `r11-north95` | 3,800 | Positions the table across the pit. |
+| `r11-cross` | 3,150 | Crosses the bridge. |
+| `r11-axe104` | 1,650 | Opens the axe pickup prompt. |
+| `r11-back720` | 1,240 | Confirms the pickup and backs away from the cupboard. |
+| `r11-return-strafe410` | 3,080 | Lines up with the table and crosses back. |
+| `r11-exit-door300` | 1,750 | Returns to the room 004 alcove. |
+
+Continue from `verify-r11-exit-door300.state` toward the dining room. The inventory check confirmed the axe and brass key in this checkpoint. The oil-can pickup is from a separate route and must be carried forward for the complete playthrough. Record controller intervals and new checkpoints as later rooms are reached, then merge the address sets and compare to the `3dokit` inventory. Verify a complete path to the ending and branch coverage. See the [porting plan](docs/porting-plan.md) for the remaining platform checks.
+
+## Run the Quest 3 synthetic smoke tests
+
+From the checkout, use the host Python dependencies in `requirements-desktop.txt` and set `ANDROID_NDK_HOME` to the installed NDK directory. With an authorized headset visible in `adb devices -l`, build and run the disc-free tests.
+
+```sh
+cmake -S . -B build/android-arm64-headless -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DBUILD_TESTING=OFF
+cmake --build build/android-arm64-headless
+bash tools/quest_smoke.sh build/android-arm64-headless
+```
+
+Set `ANDROID_SERIAL` to the intended device serial when multiple devices are connected. The script runs from a temporary device directory and removes it after the tests. The Quest 3 passed all 10,580 recompiler vectors, synthetic boot, and the 1,000-operation allocator test using Android NDK r29. The APK and OpenXR presenter are separate milestones.
 
 ## Replay backup-memory recovery
 
