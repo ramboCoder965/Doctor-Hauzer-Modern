@@ -23,13 +23,18 @@ The Opera traces verified boot, the title and opening, the first room, save to s
 
 ## Resume the runtime audit
 
-The Opera route uses the clock key in room 002, crosses room 003, and opens the passage through the painting in room 005. From room 006 it collects the red key, map, and diary. A switch provides a return route through room 003 into room 002, where the red key opens room 007. Moving the furniture reveals the exit into room 004. The route reaches the alcove in room 009 before the boulder arrives. Including the separate pit and boulder branches, the combined inventory covers 25,349 unique `launchme` instruction addresses and 723 of 1,112 discovered entries. The same four AIF header instructions are the only addresses outside the static code map.
+The Opera route uses the clock key in room 002, crosses room 003, and opens the passage through the painting in room 005. From room 006 it collects the red key, map, and diary. A switch provides a return route through room 003 into room 002, where the red key opens room 007. Moving the furniture reveals the exit into room 004. The route reaches the bathroom in room 009 before the boulder arrives, unlocks the bathroom door, and continues to the kitchen in room 010. Including the pit, boulder, and bathroom flood branches, the combined inventory covers 25,750 unique `launchme` instruction addresses and 736 of 1,112 discovered entries. The four AIF header instructions are the only addresses outside the static code map.
 
 Local paths are relative to the checkout. They should remain available when chat context is cleared.
 
 | Path under `build/coverage-audit/` | Purpose |
 | --- | --- |
-| `opera-run/room004-alcove.state` | Latest continuation checkpoint, inside room 009. |
+| `opera-run/room010-brass-key.state` | Latest continuation checkpoint, after taking the brass key in room 010. |
+| `opera-run/room010-brass-key-input.json` | Brass key replay. Run 2,380 frames from `room004-kitchen.state`. |
+| `opera-run/room004-kitchen.state` | Checkpoint at entry to room 010. |
+| `opera-run/room009-unlock-input.json` and `opera-run/room004-kitchen-input.json` | Replays from the bathroom to the hallway, then to the kitchen. |
+| `opera-run/room009-water-input.json` | Flood branch. Replay for 6,740 frames from `room004-alcove.state`. |
+| `opera-run/room004-alcove.state` | Checkpoint at entry to the bathroom in room 009. |
 | `opera-run/room007-exit-input.json` and `opera-run/room004-alcove-input.json` | Replays into rooms 004 and 009. |
 | `opera-run/room007-exit.state` | Checkpoint in room 004. Run 3,700 frames with no pad input to replay the boulder collision. |
 | `opera-run/room002-red-door.state` | Checkpoint at entry to room 007. |
@@ -38,7 +43,7 @@ Local paths are relative to the checkout. They should remain available when chat
 | `opera-run/room002-red-door-input.json` | 4,115-frame replay from `room006-switch-loop.state` through the locked door to room 007. |
 | `opera-run/room002-exit-input.json`, `room003-exit-input.json`, and `room005-exit-input.json` in `opera-run/` | Replays for the route from room 002 to 006. |
 | `opera-run/room003-pit-input.json` | Separate Game Over branch. Replay for 1,450 frames from `room002-exit.state`. |
-| `reports/opera-through-room009-coverage.txt` and `reports/opera-through-room009-launchme-offsets.tsv` | Latest coverage summary and combined address set. |
+| `reports/opera-through-room010-key-coverage.txt` and `reports/opera-through-room010-key-launchme-offsets.tsv` | Latest coverage summary and combined address set. |
 | `reports/opera-room006-coverage.txt` and `reports/opera-through-room006-room-reads.tsv` | Earlier coverage summary and room file reads. |
 | `reports/opera-through-room006-launchme-offsets.tsv` | Earlier combined baseline, including the pit branch. |
 | `opera-run/room002.state` | Tested continuation checkpoint after entering room 002. |
@@ -83,6 +88,14 @@ python3 tools/audit_opera.py \
   --frames 1650 --tag "$tag-room004-alcove" \
   --load-state "$run/$tag-room007-exit.state" --save-state "$run/$tag-room004-alcove.state" \
   --pad "$run/room004-alcove-input.json" --snapshots 1649
+python3 tools/audit_opera.py \
+  --frames 3820 --tag "$tag-room009-unlock" \
+  --load-state "$run/$tag-room004-alcove.state" --save-state "$run/$tag-room009-unlock.state" \
+  --pad "$run/room009-unlock-input.json" --snapshots 3819
+python3 tools/audit_opera.py \
+  --frames 4270 --tag "$tag-room004-kitchen" \
+  --load-state "$run/$tag-room009-unlock.state" --save-state "$run/$tag-room004-kitchen.state" \
+  --pad "$run/room004-kitchen-input.json" --snapshots 4269
 ```
 
 Each test starts with fresh NVRAM unless it restores a checkpoint or you pass `--load-nvram` to seed the run from an existing Opera save. Tags are unique so a repeated command cannot overwrite the prior run. Input intervals use zero-based frame indices and exclude the end frame.
@@ -104,7 +117,7 @@ Put the local CUE/BIN in `build/coverage-audit/media/` and the extracted AIF fil
 
 Use the verified stock Japanese FZ-1 BIOS pair `panafz1j.bin` and `panafz1j-kanji.bin` from `Original Media/BIOS` for Opera. MAME verified the Japanese FZ-10 pair, but its smoke test did not establish game execution.
 
-Continue from `room004-alcove.state`. Record controller intervals and new checkpoints as later rooms are reached, then merge the address sets and compare to the `3dokit` inventory. Verify a complete path to the ending and branch coverage separately. Native Windows validation and headset bring-up remain in the [porting plan](docs/porting-plan.md).
+Continue from `room010-brass-key.state`. Record controller intervals and new checkpoints as later rooms are reached, then merge the address sets and compare to the `3dokit` inventory. Verify a complete path to the ending and branch coverage separately. Native Windows validation and headset bring-up remain in the [porting plan](docs/porting-plan.md).
 
 ## Replay backup-memory recovery
 
