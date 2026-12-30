@@ -52,8 +52,8 @@ uint32_t find_memory_type(VkPhysicalDevice phys, uint32_t type_filter, VkMemoryP
 
 struct XrPresenter::Impl {
 #ifdef HAUZER_HAS_OPENXR
-    static constexpr uint32_t kTexWidth = 320;
-    static constexpr uint32_t kTexHeight = 240;
+    static constexpr uint32_t kTexWidth = 640;
+    static constexpr uint32_t kTexHeight = 480;
 
     XrInstance instance = XR_NULL_HANDLE;
     XrSystemId system_id = XR_NULL_SYSTEM_ID;
@@ -62,6 +62,10 @@ struct XrPresenter::Impl {
     XrSpace view_space = XR_NULL_HANDLE;
     XrSwapchain quad_swapchain = XR_NULL_HANDLE;
     std::vector<XrSwapchainImageVulkanKHR> swapchain_images;
+    bool has_cylinder_layer = false;
+    ImmersiveCylinder cylinder{};
+    HeadLookTracker head_look{};
+    bool auto_recentered = false;
 
     XrActionSet action_set = XR_NULL_HANDLE;
     XrAction act_move = XR_NULL_HANDLE;
@@ -292,16 +296,22 @@ struct XrPresenter::Impl {
     }
 
     bool upload_quad_rgba(const std::vector<uint8_t>& rgba, int src_w, int src_h) {
-        if (quad_swapchain == XR_NULL_HANDLE || !staging_mapped || rgba.empty()) return false;
-        uint32_t copy_w = static_cast<uint32_t>(src_w) < kTexWidth ? static_cast<uint32_t>(src_w) : kTexWidth;
-        uint32_t copy_h = static_cast<uint32_t>(src_h) < kTexHeight ? static_cast<uint32_t>(src_h) : kTexHeight;
+        if (quad_swapchain == XR_NULL_HANDLE || !staging_mapped || rgba.empty() || src_w <= 0 || src_h <= 0) return false;
 
-        std::memset(staging_mapped, 0, static_cast<size_t>(kTexWidth) * kTexHeight * 4);
         auto* dst = static_cast<uint8_t*>(staging_mapped);
-        for (uint32_t y = 0; y < copy_h; ++y) {
-            std::memcpy(dst + static_cast<size_t>(y) * kTexWidth * 4,
-                        rgba.data() + static_cast<size_t>(y) * static_cast<size_t>(src_w) * 4,
-                        static_cast<size_t>(copy_w) * 4);
+        if (static_cast<uint32_t>(src_w) == kTexWidth && static_cast<uint32_t>(src_h) == kTexHeight) {
+            std::memcpy(dst, rgba.data(), static_cast<size_t>(kTexWidth) * kTexHeight * 4);
+        } else {
+            // Crisp nearest-neighbor scale into 640x480 when UpscaleMode::Off (320x240) or non-standard height.
+            for (uint32_t y = 0; y < kTexHeight; ++y) {
+                uint32_t sy = (y * static_cast<uint32_t>(src_h)) / kTexHeight;
+                const uint8_t* srow = rgba.data() + static_cast<size_t>(sy) * static_cast<size_t>(src_w) * 4;
+                uint8_t* drow = dst + static_cast<size_t>(y) * kTexWidth * 4;
+                for (uint32_t x = 0; x < kTexWidth; ++x) {
+                    uint32_t sx = (x * static_cast<uint32_t>(src_w)) / kTexWidth;
+                    std::memcpy(drow + x * 4, srow + sx * 4, 4);
+                }
+            }
         }
 
         uint32_t img_idx = 0;
@@ -468,6 +478,21 @@ bool XrPresenter::init(const PresenterConfig& cfg) {
 #ifdef __ANDROID__
     extensions.push_back(XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME);
 #endif
+    // Enable curved immersive VR cylinder layer when supported by the OpenXR runtime (Quest 3, SteamVR).
+    uint32_t ext_count = 0;
+    if (XR_SUCCEEDED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &ext_count, nullptr)) && ext_count > 0) {
+        std::vector<XrExtensionProperties> avail(ext_count, {XR_TYPE_EXTENSION_PROPERTIES});
+        if (XR_SUCCEEDED(xrEnumerateInstanceExtensionProperties(nullptr, ext_count, &ext_count, avail.data()))) {
+            for (const auto& ep : avail) {
+                if (std::strcmp(ep.extensionName, XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0) {
+                    extensions.push_back(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
+                    impl_->has_cylinder_layer = true;
+                    break;
+                }
+            }
+        }
+    }
+    XR_LOGI("Immersive cylinder layer extension: %s", impl_->has_cylinder_layer ? "ENABLED" : "fallback to quad");
 
     XrInstanceCreateInfo create_info{XR_TYPE_INSTANCE_CREATE_INFO};
     std::strncpy(create_info.applicationInfo.applicationName, cfg.app_name.c_str(),
@@ -678,17 +703,31 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
         if (impl_->session_state == XR_SESSION_STATE_FOCUSED) {
             MappedXrInput mapped = map_xr_controllers(impl_->poll_actions());
 
-            if (mapped.recenter_requested && !prev_recenter) {
-                XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
-                if (XR_SUCCEEDED(xrLocateSpace(impl_->view_space, impl_->local_space,
-                                               frame_state.predictedDisplayTime, &loc)) &&
-                    (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
-                    (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
-                    Vec3 head_pos{loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
-                    Quat head_q{loc.pose.orientation.x, loc.pose.orientation.y,
-                                loc.pose.orientation.z, loc.pose.orientation.w};
-                    screen_.recenter(head_pos, VirtualScreen::extract_yaw(head_q));
+            // Track 6DoF head pose for recentering and optional head-look steering.
+            XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+            bool head_valid = XR_SUCCEEDED(xrLocateSpace(impl_->view_space, impl_->local_space,
+                                                         frame_state.predictedDisplayTime, &loc)) &&
+                              (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
+                              (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
+            float head_yaw = 0.0f;
+            Vec3 head_pos{};
+            if (head_valid) {
+                head_pos = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
+                Quat head_q{loc.pose.orientation.x, loc.pose.orientation.y,
+                            loc.pose.orientation.z, loc.pose.orientation.w};
+                head_yaw = VirtualScreen::extract_yaw(head_q);
+                if (!impl_->auto_recentered) {
+                    screen_.recenter(head_pos, head_yaw);
+                    impl_->cylinder.recenter(head_pos, head_yaw);
+                    impl_->head_look.recenter(head_yaw);
+                    impl_->auto_recentered = true;
                 }
+            }
+
+            if (mapped.recenter_requested && !prev_recenter && head_valid) {
+                screen_.recenter(head_pos, head_yaw);
+                impl_->cylinder.recenter(head_pos, head_yaw);
+                impl_->head_look.recenter(head_yaw);
             }
             prev_recenter = mapped.recenter_requested;
 
@@ -702,6 +741,8 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
                 LanguagePicker::Input in;
                 in.up = (mapped.pad_bits & PAD_UP) != 0;
                 in.down = (mapped.pad_bits & PAD_DOWN) != 0;
+                in.left = (mapped.pad_bits & PAD_LEFT) != 0;
+                in.right = (mapped.pad_bits & PAD_RIGHT) != 0;
                 in.confirm = (mapped.pad_bits & (PAD_A | PAD_P)) != 0;
                 in.cancel = (mapped.pad_bits & (PAD_B | PAD_X)) != 0;
                 picker.update(in);
@@ -715,7 +756,11 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
                     }
                 }
             } else if (guest_started) {
-                session.set_pad_bits(mapped.pad_bits);
+                uint32_t pad = mapped.pad_bits;
+                if (head_valid) {
+                    pad |= impl_->head_look.update(head_yaw, picker.vr_head_look());
+                }
+                session.set_pad_bits(pad);
             }
         }
 
@@ -729,32 +774,53 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
             ++overlay_seq;
         }
         if (need_upload) {
-            std::vector<uint8_t> frame = guest_rgb;
+            std::vector<uint8_t> upscaled;
+            int up_w = guest_w, up_h = guest_h;
+            upscale_rgb24(guest_rgb, guest_w, guest_h, picker.upscale_mode(), upscaled, up_w, up_h);
             if (picker.active()) {
-                picker.render_overlay(frame, guest_w, guest_h);
+                picker.render_overlay(upscaled, up_w, up_h);
             }
             uint64_t upload_seq = shown_seq + overlay_seq + 1;
-            if (uploader_.update_from_rgb24(frame, guest_w, guest_h, upload_seq)) {
+            if (uploader_.update_from_rgb24(upscaled, up_w, up_h, upload_seq)) {
                 impl_->upload_quad_rgba(uploader_.rgba(), uploader_.width(), uploader_.height());
             }
         }
 
         std::vector<XrCompositionLayerBaseHeader*> layers;
+        XrCompositionLayerCylinderKHR cyl{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         if (frame_state.shouldRender && impl_->first_frame_uploaded) {
-            quad.layerFlags = 0;
-            quad.space = impl_->local_space;
-            quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-            quad.subImage.swapchain = impl_->quad_swapchain;
-            quad.subImage.imageRect = {{0, 0}, {static_cast<int32_t>(Impl::kTexWidth),
-                                                static_cast<int32_t>(Impl::kTexHeight)}};
-            quad.subImage.imageArrayIndex = 0;
-            quad.pose.orientation = {screen_.pose.orientation.x, screen_.pose.orientation.y,
-                                     screen_.pose.orientation.z, screen_.pose.orientation.w};
-            quad.pose.position = {screen_.pose.position.x, screen_.pose.position.y,
-                                  screen_.pose.position.z};
-            quad.size = {screen_.width_meters, screen_.height_meters};
-            layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader*>(&quad));
+            if (impl_->has_cylinder_layer && picker.vr_mode() == VrDisplayMode::ImmersiveCurved) {
+                cyl.layerFlags = 0;
+                cyl.space = impl_->local_space;
+                cyl.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                cyl.subImage.swapchain = impl_->quad_swapchain;
+                cyl.subImage.imageRect = {{0, 0}, {static_cast<int32_t>(Impl::kTexWidth),
+                                                   static_cast<int32_t>(Impl::kTexHeight)}};
+                cyl.subImage.imageArrayIndex = 0;
+                cyl.pose.orientation = {impl_->cylinder.pose.orientation.x, impl_->cylinder.pose.orientation.y,
+                                        impl_->cylinder.pose.orientation.z, impl_->cylinder.pose.orientation.w};
+                cyl.pose.position = {impl_->cylinder.pose.position.x, impl_->cylinder.pose.position.y,
+                                     impl_->cylinder.pose.position.z};
+                cyl.radius = impl_->cylinder.radius_meters;
+                cyl.centralAngle = impl_->cylinder.central_angle_rad;
+                cyl.aspectRatio = impl_->cylinder.aspect_ratio;
+                layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader*>(&cyl));
+            } else {
+                quad.layerFlags = 0;
+                quad.space = impl_->local_space;
+                quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                quad.subImage.swapchain = impl_->quad_swapchain;
+                quad.subImage.imageRect = {{0, 0}, {static_cast<int32_t>(Impl::kTexWidth),
+                                                    static_cast<int32_t>(Impl::kTexHeight)}};
+                quad.subImage.imageArrayIndex = 0;
+                quad.pose.orientation = {screen_.pose.orientation.x, screen_.pose.orientation.y,
+                                         screen_.pose.orientation.z, screen_.pose.orientation.w};
+                quad.pose.position = {screen_.pose.position.x, screen_.pose.position.y,
+                                      screen_.pose.position.z};
+                quad.size = {screen_.width_meters, screen_.height_meters};
+                layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader*>(&quad));
+            }
         }
 
         XrFrameEndInfo end_info{XR_TYPE_FRAME_END_INFO};

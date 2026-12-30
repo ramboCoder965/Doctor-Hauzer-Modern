@@ -80,6 +80,21 @@ int main() {
     CHECK(mapped.recenter_requested);
     CHECK(mapped.host_menu_requested);
 
+    // 4. 6DoF Head-Look steering converts head yaw into PAD_LEFT / PAD_RIGHT beyond deadzone.
+    HeadLookTracker head_look;
+    CHECK(head_look.update(0.0f, true) == 0);
+    CHECK(head_look.update(0.10f, true) == 0);          // inside deadzone
+    CHECK(head_look.update(0.35f, true) == PAD_LEFT);   // turned left
+    CHECK(head_look.update(-0.35f, true) == PAD_RIGHT); // turned right
+    CHECK(head_look.update(0.50f, false) == 0);         // disabled
+
+    // 5. Immersive curved VR cylinder centers on head position with 4:3 aspect.
+    ImmersiveCylinder cyl;
+    cyl.recenter({0.5f, 1.5f, -0.2f}, 0.0f);
+    CHECK(std::fabs(cyl.pose.position.x - 0.5f) < 1e-4f);
+    CHECK(std::fabs(cyl.pose.position.y - 1.5f) < 1e-4f);
+    CHECK(std::fabs(cyl.aspect_ratio - (4.0f / 3.0f)) < 1e-4f);
+
     std::printf("test_xr_presenter: ALL PASSED\n");
     return 0;
 }

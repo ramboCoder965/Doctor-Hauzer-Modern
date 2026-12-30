@@ -1,5 +1,7 @@
 #pragma once
 
+#include "hauzer_upscaler.h"
+
 #include <cstdint>
 #include <map>
 #include <string>
@@ -13,9 +15,17 @@ enum class Language {
     Japanese = 2,
 };
 
+enum class VrDisplayMode {
+    ImmersiveCurved = 0,  // Full stereoscopic 6DoF curved VR dome + ambient lighting
+    CinemaQuad = 1,       // Flat seated virtual screen
+};
+
 struct HostPreferences {
     Language language = Language::Unset;
-    bool quad_layer_preferred = true;
+    UpscaleMode upscale_mode = UpscaleMode::CasSharpen2x;  // Optional image upscaling
+    VrDisplayMode vr_mode = VrDisplayMode::ImmersiveCurved;
+    bool vr_head_look = true;  // 6DoF head yaw steers in-game turning in VR
+    bool quad_layer_preferred = false;  // Default to full stereo projection VR
 };
 
 // Platform-appropriate default paths (overridable by CLI or Android Activity).
@@ -43,6 +53,8 @@ public:
     struct Input {
         bool up = false;
         bool down = false;
+        bool left = false;
+        bool right = false;
         bool confirm = false;
         bool cancel = false;
     };
@@ -61,18 +73,23 @@ public:
     bool input_ready_for_game() const { return phase_ == Phase::Hidden; }
     int highlighted_index() const { return selected_index_; }
     Language confirmed_language() const { return prefs_.language; }
+    UpscaleMode upscale_mode() const { return prefs_.upscale_mode; }
+    VrDisplayMode vr_mode() const { return prefs_.vr_mode; }
+    bool vr_head_look() const { return prefs_.vr_head_look; }
     const HostPreferences& prefs() const { return prefs_; }
 
-    // Render the picker overlay directly onto an RGB24 framebuffer (e.g. 320x240).
+    // Render the picker / host settings overlay directly onto an RGB24 framebuffer.
     void render_overlay(std::vector<uint8_t>& rgb, int width, int height) const;
 
 private:
     std::string prefs_path_;
     HostPreferences prefs_;
     Phase phase_ = Phase::Hidden;
-    int selected_index_ = 0;  // 0 = English (default), 1 = Japanese
+    int selected_index_ = 0;  // 0 = English (default), 1 = Japanese (first-launch) or settings row
     bool prev_up_ = false;
     bool prev_down_ = false;
+    bool prev_left_ = false;
+    bool prev_right_ = false;
     bool prev_confirm_ = false;
     bool prev_cancel_ = false;
     bool in_settings_ = false;

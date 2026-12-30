@@ -129,6 +129,12 @@ bool load_preferences(const std::string& path, HostPreferences& out) {
             if (v == "en") out.language = Language::English;
             else if (v == "ja") out.language = Language::Japanese;
             else out.language = Language::Unset;
+        } else if (k == "upscale_mode") {
+            out.upscale_mode = upscale_mode_from_id(v);
+        } else if (k == "vr_mode") {
+            out.vr_mode = (v == "quad") ? VrDisplayMode::CinemaQuad : VrDisplayMode::ImmersiveCurved;
+        } else if (k == "vr_head_look") {
+            out.vr_head_look = (v != "0" && v != "false");
         } else if (k == "quad_layer_preferred") {
             out.quad_layer_preferred = (v != "0" && v != "false");
         }
@@ -148,6 +154,9 @@ bool save_preferences(const std::string& path, const HostPreferences& prefs) {
     if (prefs.language == Language::English) lang = "en";
     else if (prefs.language == Language::Japanese) lang = "ja";
     out << "language=" << lang << "\n";
+    out << "upscale_mode=" << upscale_mode_id(prefs.upscale_mode) << "\n";
+    out << "vr_mode=" << (prefs.vr_mode == VrDisplayMode::CinemaQuad ? "quad" : "immersive") << "\n";
+    out << "vr_head_look=" << (prefs.vr_head_look ? "1" : "0") << "\n";
     out << "quad_layer_preferred=" << (prefs.quad_layer_preferred ? "1" : "0") << "\n";
     return static_cast<bool>(out);
 }
@@ -168,7 +177,7 @@ bool LanguagePicker::init_from_prefs() {
 }
 
 void LanguagePicker::open_in_settings() {
-    selected_index_ = (prefs_.language == Language::Japanese) ? 1 : 0;
+    selected_index_ = 0;
     in_settings_ = true;
     phase_ = Phase::Selecting;
 }
@@ -176,30 +185,67 @@ void LanguagePicker::open_in_settings() {
 bool LanguagePicker::update(const Input& in) {
     bool up_edge = in.up && !prev_up_;
     bool down_edge = in.down && !prev_down_;
+    bool left_edge = in.left && !prev_left_;
+    bool right_edge = in.right && !prev_right_;
     bool confirm_edge = in.confirm && !prev_confirm_;
     bool cancel_edge = in.cancel && !prev_cancel_;
     prev_up_ = in.up;
     prev_down_ = in.down;
+    prev_left_ = in.left;
+    prev_right_ = in.right;
     prev_confirm_ = in.confirm;
     prev_cancel_ = in.cancel;
 
     if (phase_ == Phase::Hidden) return false;
 
     if (phase_ == Phase::Selecting) {
-        if (up_edge || down_edge) {
-            selected_index_ = 1 - selected_index_;
-        } else if (confirm_edge) {
-            prefs_.language = (selected_index_ == 0) ? Language::English : Language::Japanese;
-            save_preferences(prefs_path_, prefs_);
-            phase_ = Phase::WaitingForRelease;
-        } else if (cancel_edge && in_settings_) {
+        if (!in_settings_) {
+            // First-launch language picker: 0 = English (default), 1 = Japanese.
+            if (up_edge || down_edge) {
+                selected_index_ = 1 - selected_index_;
+            } else if (confirm_edge) {
+                prefs_.language = (selected_index_ == 0) ? Language::English : Language::Japanese;
+                save_preferences(prefs_path_, prefs_);
+                phase_ = Phase::WaitingForRelease;
+            }
+            return true;
+        }
+
+        // In-session Host Settings menu:
+        // 0: Language, 1: Upscaling, 2: VR Mode, 3: VR Head Look, 4: Resume Game
+        constexpr int kSettingsRows = 5;
+        if (up_edge) {
+            selected_index_ = (selected_index_ + kSettingsRows - 1) % kSettingsRows;
+        } else if (down_edge) {
+            selected_index_ = (selected_index_ + 1) % kSettingsRows;
+        } else if (left_edge || right_edge || confirm_edge) {
+            int dir = left_edge ? -1 : 1;
+            if (selected_index_ == 0) {
+                prefs_.language = (prefs_.language == Language::Japanese) ? Language::English : Language::Japanese;
+                save_preferences(prefs_path_, prefs_);
+            } else if (selected_index_ == 1) {
+                int idx = (static_cast<int>(prefs_.upscale_mode) + kUpscaleModeCount + dir) % kUpscaleModeCount;
+                prefs_.upscale_mode = static_cast<UpscaleMode>(idx);
+                save_preferences(prefs_path_, prefs_);
+            } else if (selected_index_ == 2) {
+                prefs_.vr_mode = (prefs_.vr_mode == VrDisplayMode::ImmersiveCurved)
+                                     ? VrDisplayMode::CinemaQuad
+                                     : VrDisplayMode::ImmersiveCurved;
+                save_preferences(prefs_path_, prefs_);
+            } else if (selected_index_ == 3) {
+                prefs_.vr_head_look = !prefs_.vr_head_look;
+                save_preferences(prefs_path_, prefs_);
+            } else if (selected_index_ == 4 && confirm_edge) {
+                phase_ = Phase::WaitingForRelease;
+            }
+        } else if (cancel_edge) {
             phase_ = Phase::WaitingForRelease;
         }
         return true;
     }
 
     // WaitingForRelease: consume input until all buttons are released.
-    if (!in.up && !in.down && !in.confirm && !in.cancel) {
+    if (!in.up && !in.down && !in.left && !in.right && !in.confirm && !in.cancel) {
         phase_ = Phase::Hidden;
         in_settings_ = false;
     }
@@ -251,36 +297,76 @@ void LanguagePicker::render_overlay(std::vector<uint8_t>& rgb, int width, int he
         rgb.assign(static_cast<size_t>(width * height * 3), 0);
     }
 
-    int box_w = 240;
-    int box_h = 116;
+    int scale = (width >= 600) ? 2 : 1;
+    if (!in_settings_) {
+        int box_w = 240 * scale;
+        int box_h = 116 * scale;
+        int bx = (width - box_w) / 2;
+        int by = (height - box_h) / 2;
+
+        draw_rect_rgb24(rgb, width, height, bx - 2 * scale, by - 2 * scale,
+                        box_w + 4 * scale, box_h + 4 * scale, 210, 190, 140);
+        draw_rect_rgb24(rgb, width, height, bx, by, box_w, box_h, 16, 20, 32);
+
+        draw_text_rgb24(rgb, width, height, bx + 20 * scale, by + 14 * scale,
+                        "SELECT LANGUAGE", 240, 230, 200, scale);
+
+        if (selected_index_ == 0) {
+            draw_rect_rgb24(rgb, width, height, bx + 16 * scale, by + 38 * scale,
+                            box_w - 32 * scale, 20 * scale, 50, 90, 150);
+        }
+        draw_text_rgb24(rgb, width, height, bx + 24 * scale, by + 44 * scale,
+                        selected_index_ == 0 ? "> ENGLISH" : "  ENGLISH",
+                        255, 255, 255, scale);
+
+        if (selected_index_ == 1) {
+            draw_rect_rgb24(rgb, width, height, bx + 16 * scale, by + 62 * scale,
+                            box_w - 32 * scale, 20 * scale, 50, 90, 150);
+        }
+        draw_text_rgb24(rgb, width, height, bx + 24 * scale, by + 68 * scale,
+                        selected_index_ == 1 ? "> JAPANESE (NIHONGO)" : "  JAPANESE (NIHONGO)",
+                        255, 255, 255, scale);
+
+        draw_text_rgb24(rgb, width, height, bx + 16 * scale, by + 94 * scale,
+                        phase_ == Phase::WaitingForRelease ? "RELEASE TO CONTINUE" : "CONFIRM: ENTER / A",
+                        180, 190, 210, scale);
+        return;
+    }
+
+    // In-session Host Settings menu.
+    int box_w = 292 * scale;
+    int box_h = 166 * scale;
     int bx = (width - box_w) / 2;
     int by = (height - box_h) / 2;
 
-    // Outer frame and inner dark panel.
-    draw_rect_rgb24(rgb, width, height, bx - 2, by - 2, box_w + 4, box_h + 4, 210, 190, 140);
-    draw_rect_rgb24(rgb, width, height, bx, by, box_w, box_h, 16, 20, 32);
+    draw_rect_rgb24(rgb, width, height, bx - 2 * scale, by - 2 * scale,
+                    box_w + 4 * scale, box_h + 4 * scale, 210, 190, 140);
+    draw_rect_rgb24(rgb, width, height, bx, by, box_w, box_h, 14, 18, 30);
 
-    draw_text_rgb24(rgb, width, height, bx + 20, by + 14, "SELECT LANGUAGE", 240, 230, 200, 1);
+    draw_text_rgb24(rgb, width, height, bx + 16 * scale, by + 10 * scale,
+                    "HOST SETTINGS", 240, 230, 200, scale);
 
-    // Option 0: English (highlighted by default).
-    if (selected_index_ == 0) {
-        draw_rect_rgb24(rgb, width, height, bx + 16, by + 38, box_w - 32, 20, 50, 90, 150);
+    std::string rows[5] = {
+        std::string("LANG: ") + (prefs_.language == Language::Japanese ? "JAPANESE" : "ENGLISH"),
+        std::string("UPSCALE: ") + upscale_mode_label(prefs_.upscale_mode),
+        std::string("VR: ") + (prefs_.vr_mode == VrDisplayMode::ImmersiveCurved ? "IMMERSIVE 3D" : "CINEMA QUAD"),
+        std::string("HEAD LOOK: ") + (prefs_.vr_head_look ? "ON" : "OFF"),
+        "RESUME GAME",
+    };
+
+    for (int i = 0; i < 5; ++i) {
+        int ry = by + (32 + i * 22) * scale;
+        if (selected_index_ == i) {
+            draw_rect_rgb24(rgb, width, height, bx + 10 * scale, ry - 3 * scale,
+                            box_w - 20 * scale, 18 * scale, 50, 90, 150);
+        }
+        std::string line = (selected_index_ == i ? "> " : "  ") + rows[i];
+        draw_text_rgb24(rgb, width, height, bx + 14 * scale, ry + 2 * scale,
+                        line, 255, 255, 255, scale);
     }
-    draw_text_rgb24(rgb, width, height, bx + 24, by + 44,
-                    selected_index_ == 0 ? "> ENGLISH" : "  ENGLISH",
-                    255, 255, 255, 1);
 
-    // Option 1: Japanese (Nihongo).
-    if (selected_index_ == 1) {
-        draw_rect_rgb24(rgb, width, height, bx + 16, by + 62, box_w - 32, 20, 50, 90, 150);
-    }
-    draw_text_rgb24(rgb, width, height, bx + 24, by + 68,
-                    selected_index_ == 1 ? "> JAPANESE (NIHONGO)" : "  JAPANESE (NIHONGO)",
-                    255, 255, 255, 1);
-
-    draw_text_rgb24(rgb, width, height, bx + 16, by + 94,
-                    phase_ == Phase::WaitingForRelease ? "RELEASE TO CONTINUE" : "CONFIRM: ENTER / A",
-                    180, 190, 210, 1);
+    draw_text_rgb24(rgb, width, height, bx + 14 * scale, by + 146 * scale,
+                    "L/R CHANGE  A/ENTER SELECT  B BACK", 170, 185, 210, scale);
 }
 
 bool LocalizationPack::load_tsv(const std::string& path) {

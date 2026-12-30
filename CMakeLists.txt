@@ -51,10 +51,11 @@ endif()
 
 add_subdirectory("${generated_dir}" runtime)
 
-# Shared reusable host core (cooperative lifecycle, preferences, language picker, localization).
+# Shared reusable host core (cooperative lifecycle, preferences, language picker, upscaling, localization).
 add_library(hauzer_core STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/src/core/hauzer_prefs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/core/hauzer_session.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/core/hauzer_upscaler.cpp"
   "${generated_dir}/pf_names.cpp"
 )
 target_include_directories(hauzer_core PUBLIC

@@ -209,6 +209,8 @@ int main(int argc, char** argv) {
             LanguagePicker::Input in;
             in.up = (raw_bits & PAD_UP) != 0;
             in.down = (raw_bits & PAD_DOWN) != 0;
+            in.left = (raw_bits & PAD_LEFT) != 0;
+            in.right = (raw_bits & PAD_RIGHT) != 0;
             in.confirm = (raw_bits & (PAD_A | PAD_P)) != 0;
             in.cancel = (raw_bits & (PAD_B | PAD_X)) != 0;
             picker.update(in);
@@ -239,21 +241,24 @@ int main(int argc, char** argv) {
         }
 
         if (dirty || !tex) {
-            display_rgb = guest_rgb;
+            int out_w = guest_w, out_h = guest_h;
+            upscale_rgb24(guest_rgb, guest_w, guest_h, picker.upscale_mode(), display_rgb, out_w, out_h);
             if (picker.active()) {
-                picker.render_overlay(display_rgb, guest_w, guest_h);
+                picker.render_overlay(display_rgb, out_w, out_h);
             }
-            if (guest_w != tex_w || guest_h != tex_h || !tex) {
+            if (out_w != tex_w || out_h != tex_h || !tex) {
                 if (tex) SDL_DestroyTexture(tex);
                 tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING,
-                                        guest_w, guest_h);
-                SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
-                SDL_SetRenderLogicalPresentation(ren, guest_w, guest_h,
+                                        out_w, out_h);
+                SDL_SetTextureScaleMode(tex, picker.upscale_mode() == UpscaleMode::Off
+                                                 ? SDL_SCALEMODE_NEAREST
+                                                 : SDL_SCALEMODE_LINEAR);
+                SDL_SetRenderLogicalPresentation(ren, out_w, out_h,
                                                  SDL_LOGICAL_PRESENTATION_LETTERBOX);
-                tex_w = guest_w;
-                tex_h = guest_h;
+                tex_w = out_w;
+                tex_h = out_h;
             }
-            SDL_UpdateTexture(tex, nullptr, display_rgb.data(), guest_w * 3);
+            SDL_UpdateTexture(tex, nullptr, display_rgb.data(), out_w * 3);
             SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
             SDL_RenderClear(ren);
             SDL_RenderTexture(ren, tex, nullptr, nullptr);

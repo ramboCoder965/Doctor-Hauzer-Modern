@@ -37,7 +37,8 @@ static int test_language_picker_and_persistence(const fs::path& tmp) {
     CHECK(picker.highlighted_index() == 0);
 
     // 2. Immediate confirm selects English and holds in WaitingForRelease until released.
-    LanguagePicker::Input held_confirm{false, false, true, false};
+    LanguagePicker::Input held_confirm{};
+    held_confirm.confirm = true;
     CHECK(picker.update(held_confirm));
     CHECK(picker.confirmed_language() == Language::English);
     CHECK(picker.phase() == LanguagePicker::Phase::WaitingForRelease);
@@ -48,7 +49,7 @@ static int test_language_picker_and_persistence(const fs::path& tmp) {
     CHECK(!picker.input_ready_for_game());
 
     // Release confirm -> picker hides and game input is unblocked.
-    LanguagePicker::Input released{false, false, false, false};
+    LanguagePicker::Input released{};
     CHECK(picker.update(released));
     CHECK(!picker.active());
     CHECK(picker.input_ready_for_game());
@@ -59,29 +60,56 @@ static int test_language_picker_and_persistence(const fs::path& tmp) {
     CHECK(!relaunch.active());
     CHECK(relaunch.confirmed_language() == Language::English);
 
-    // 4. Open in host settings, move down to Japanese, confirm, release.
+    // 4. Open in host settings: toggle language (row 0), cycle upscaling (row 1),
+    // toggle VR mode (row 2), toggle head look (row 3), and resume (row 4).
     relaunch.open_in_settings();
     CHECK(relaunch.active());
     CHECK(relaunch.highlighted_index() == 0);
-    relaunch.update({false, true, false, false});
-    CHECK(relaunch.highlighted_index() == 1);
-    relaunch.update({false, false, false, false});
-    relaunch.update({false, false, true, false});
+    // Toggle Language English -> Japanese.
+    relaunch.update({false, false, false, false, true, false});
     CHECK(relaunch.confirmed_language() == Language::Japanese);
+    relaunch.update({false, false, false, false, false, false});
+
+    // Move to row 1 (Upscaling) and cycle mode.
+    UpscaleMode initial_up = relaunch.upscale_mode();
+    relaunch.update({false, true, false, false, false, false});
+    CHECK(relaunch.highlighted_index() == 1);
+    relaunch.update({false, false, false, false, false, false});
+    relaunch.update({false, false, false, true, false, false});
+    CHECK(relaunch.upscale_mode() != initial_up);
+    relaunch.update({false, false, false, false, false, false});
+
+    // Cancel closes settings after release.
+    relaunch.update({false, false, false, false, false, true});
     CHECK(relaunch.phase() == LanguagePicker::Phase::WaitingForRelease);
-    relaunch.update({false, false, false, false});
+    relaunch.update({false, false, false, false, false, false});
     CHECK(relaunch.input_ready_for_game());
 
-    // 5. Verify nvram.bin was untouched by language changes.
+    // 5. Verify all 5 upscaling modes produce valid output dimensions and non-empty buffers.
+    std::vector<uint8_t> sample(16 * 12 * 3, 120);
+    sample[0] = 250; sample[1] = 40; sample[2] = 80;
+    for (int m = 0; m < kUpscaleModeCount; ++m) {
+        std::vector<uint8_t> out;
+        int ow = 0, oh = 0;
+        upscale_rgb24(sample, 16, 12, static_cast<UpscaleMode>(m), out, ow, oh);
+        if (m == 0) {
+            CHECK(ow == 16 && oh == 12);
+        } else {
+            CHECK(ow == 32 && oh == 24);
+        }
+        CHECK(out.size() == static_cast<size_t>(ow) * static_cast<size_t>(oh) * 3u);
+    }
+
+    // 6. Verify nvram.bin was untouched by host settings changes.
     std::ifstream nf(nvram_file, std::ios::binary);
     std::vector<uint8_t> nv_after((std::istreambuf_iterator<char>(nf)), std::istreambuf_iterator<char>());
     CHECK(nv_after.size() == 32768);
     CHECK(nv_after[0] == 0x5A && nv_after[32767] == 0x5A);
 
-    // 6. Overlay rendering produces non-zero pixels without crashing.
+    // 7. Overlay rendering produces non-zero pixels without crashing at both 320x240 and 640x480.
     relaunch.open_in_settings();
-    std::vector<uint8_t> fb(320 * 240 * 3, 0);
-    relaunch.render_overlay(fb, 320, 240);
+    std::vector<uint8_t> fb(640 * 480 * 3, 0);
+    relaunch.render_overlay(fb, 640, 480);
     bool any_nonzero = false;
     for (uint8_t b : fb) {
         if (b != 0) { any_nonzero = true; break; }

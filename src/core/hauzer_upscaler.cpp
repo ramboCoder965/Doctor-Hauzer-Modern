@@ -1,0 +1,228 @@
+#include "hauzer_upscaler.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace hauzer {
+
+namespace {
+
+inline uint8_t clamp_u8(int v) {
+    return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
+}
+
+inline const uint8_t* px_at(const std::vector<uint8_t>& img, int w, int h, int x, int y) {
+    x = std::clamp(x, 0, w - 1);
+    y = std::clamp(y, 0, h - 1);
+    return img.data() + static_cast<size_t>(y * w + x) * 3u;
+}
+
+inline bool rgb_eq(const uint8_t* a, const uint8_t* b) {
+    return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+}
+
+void upscale_bilinear_2x(const std::vector<uint8_t>& src, int sw, int sh,
+                         std::vector<uint8_t>& dst) {
+    const int dw = sw * 2;
+    const int dh = sh * 2;
+    dst.resize(static_cast<size_t>(dw) * static_cast<size_t>(dh) * 3u);
+
+    for (int y = 0; y < dh; ++y) {
+        int sy0 = y >> 1;
+        int sy1 = std::min(sy0 + 1, sh - 1);
+        int wy = (y & 1) ? 1 : 0;  // 0 => 3/4 sy0 + 1/4 sy1? Use 0.25/0.75 taps for centered 2x
+        int wy0 = wy ? 1 : 3;
+        int wy1 = 4 - wy0;
+
+        uint8_t* out_row = dst.data() + static_cast<size_t>(y * dw) * 3u;
+        for (int x = 0; x < dw; ++x) {
+            int sx0 = x >> 1;
+            int sx1 = std::min(sx0 + 1, sw - 1);
+            int wx = (x & 1) ? 1 : 0;
+            int wx0 = wx ? 1 : 3;
+            int wx1 = 4 - wx0;
+
+            const uint8_t* p00 = px_at(src, sw, sh, sx0, sy0);
+            const uint8_t* p10 = px_at(src, sw, sh, sx1, sy0);
+            const uint8_t* p01 = px_at(src, sw, sh, sx0, sy1);
+            const uint8_t* p11 = px_at(src, sw, sh, sx1, sy1);
+
+            for (int c = 0; c < 3; ++c) {
+                int v = (p00[c] * wx0 * wy0 + p10[c] * wx1 * wy0 +
+                         p01[c] * wx0 * wy1 + p11[c] * wx1 * wy1 + 8) >> 4;
+                out_row[x * 3 + c] = static_cast<uint8_t>(v);
+            }
+        }
+    }
+}
+
+void upscale_scale2x(const std::vector<uint8_t>& src, int sw, int sh,
+                     std::vector<uint8_t>& dst) {
+    const int dw = sw * 2;
+    const int dh = sh * 2;
+    dst.resize(static_cast<size_t>(dw) * static_cast<size_t>(dh) * 3u);
+
+    for (int y = 0; y < sh; ++y) {
+        for (int x = 0; x < sw; ++x) {
+            const uint8_t* e = px_at(src, sw, sh, x, y);
+            const uint8_t* b = px_at(src, sw, sh, x, y - 1);
+            const uint8_t* h = px_at(src, sw, sh, x, y + 1);
+            const uint8_t* d = px_at(src, sw, sh, x - 1, y);
+            const uint8_t* f = px_at(src, sw, sh, x + 1, y);
+
+            const uint8_t* e0 = e;
+            const uint8_t* e1 = e;
+            const uint8_t* e2 = e;
+            const uint8_t* e3 = e;
+
+            if (!rgb_eq(b, h) && !rgb_eq(d, f)) {
+                e0 = rgb_eq(d, b) ? d : e;
+                e1 = rgb_eq(b, f) ? f : e;
+                e2 = rgb_eq(d, h) ? d : e;
+                e3 = rgb_eq(h, f) ? f : e;
+            }
+
+            uint8_t* r0 = dst.data() + static_cast<size_t>((y * 2) * dw + (x * 2)) * 3u;
+            uint8_t* r1 = dst.data() + static_cast<size_t>((y * 2 + 1) * dw + (x * 2)) * 3u;
+            std::memcpy(r0, e0, 3);
+            std::memcpy(r0 + 3, e1, 3);
+            std::memcpy(r1, e2, 3);
+            std::memcpy(r1 + 3, e3, 3);
+        }
+    }
+}
+
+// Contrast Adaptive Sharpening (5-tap CAS-inspired filter) over a 2x bilinear base.
+// Sharpens low-contrast details strongly while clamping against ringing on high-contrast edges.
+void upscale_cas_2x(const std::vector<uint8_t>& src, int sw, int sh,
+                    std::vector<uint8_t>& dst) {
+    std::vector<uint8_t> base;
+    upscale_bilinear_2x(src, sw, sh, base);
+    const int dw = sw * 2;
+    const int dh = sh * 2;
+    dst.resize(base.size());
+
+    constexpr float kSharpness = 0.65f;  // Balanced sharpening without halo artifacts.
+    for (int y = 0; y < dh; ++y) {
+        uint8_t* out = dst.data() + static_cast<size_t>(y * dw) * 3u;
+        for (int x = 0; x < dw; ++x) {
+            const uint8_t* c = px_at(base, dw, dh, x, y);
+            const uint8_t* n = px_at(base, dw, dh, x, y - 1);
+            const uint8_t* s = px_at(base, dw, dh, x, y + 1);
+            const uint8_t* w = px_at(base, dw, dh, x - 1, y);
+            const uint8_t* e = px_at(base, dw, dh, x + 1, y);
+
+            for (int ch = 0; ch < 3; ++ch) {
+                int vc = c[ch];
+                int mn = std::min({vc, static_cast<int>(n[ch]), static_cast<int>(s[ch]),
+                                   static_cast<int>(w[ch]), static_cast<int>(e[ch])});
+                int mx = std::max({vc, static_cast<int>(n[ch]), static_cast<int>(s[ch]),
+                                   static_cast<int>(w[ch]), static_cast<int>(e[ch])});
+                float amp = std::sqrt(std::min(mn, 255 - mx) / static_cast<float>(std::max(mx, 1)));
+                float weight = -amp * (kSharpness * 0.22f);
+                float inv = 1.0f / (1.0f + 4.0f * weight);
+                float val = (vc + weight * (n[ch] + s[ch] + w[ch] + e[ch])) * inv;
+                int clamped = std::clamp(static_cast<int>(val + 0.5f), mn, mx);
+                out[x * 3 + ch] = clamp_u8(clamped);
+            }
+        }
+    }
+}
+
+void upscale_crt_2x(const std::vector<uint8_t>& src, int sw, int sh,
+                    std::vector<uint8_t>& dst) {
+    upscale_bilinear_2x(src, sw, sh, dst);
+    const int dw = sw * 2;
+    const int dh = sh * 2;
+
+    for (int y = 0; y < dh; ++y) {
+        // Subtle 74% luminance on odd scanlines with a slight warm phosphor lift on even lines.
+        const bool odd = (y & 1) != 0;
+        uint8_t* row = dst.data() + static_cast<size_t>(y * dw) * 3u;
+        for (int x = 0; x < dw; ++x) {
+            if (odd) {
+                row[0] = static_cast<uint8_t>((row[0] * 188) >> 8);
+                row[1] = static_cast<uint8_t>((row[1] * 188) >> 8);
+                row[2] = static_cast<uint8_t>((row[2] * 194) >> 8);
+            } else {
+                row[0] = clamp_u8((row[0] * 268) >> 8);
+                row[1] = clamp_u8((row[1] * 264) >> 8);
+                row[2] = clamp_u8((row[2] * 256) >> 8);
+            }
+            row += 3;
+        }
+    }
+}
+
+}  // namespace
+
+const char* upscale_mode_id(UpscaleMode mode) {
+    switch (mode) {
+        case UpscaleMode::Off:           return "off";
+        case UpscaleMode::Bilinear2x:    return "bilinear2x";
+        case UpscaleMode::Scale2x:       return "scale2x";
+        case UpscaleMode::CasSharpen2x:  return "cas2x";
+        case UpscaleMode::CrtScanline2x: return "crt2x";
+    }
+    return "off";
+}
+
+const char* upscale_mode_label(UpscaleMode mode) {
+    switch (mode) {
+        case UpscaleMode::Off:           return "OFF (SHARP 1X)";
+        case UpscaleMode::Bilinear2x:    return "BILINEAR 2X";
+        case UpscaleMode::Scale2x:       return "SCALE2X (PIXEL)";
+        case UpscaleMode::CasSharpen2x:  return "CAS SHARPEN 2X";
+        case UpscaleMode::CrtScanline2x: return "CRT SCANLINE 2X";
+    }
+    return "OFF (SHARP 1X)";
+}
+
+UpscaleMode upscale_mode_from_id(const std::string& id) {
+    if (id == "bilinear2x") return UpscaleMode::Bilinear2x;
+    if (id == "scale2x") return UpscaleMode::Scale2x;
+    if (id == "cas2x") return UpscaleMode::CasSharpen2x;
+    if (id == "crt2x") return UpscaleMode::CrtScanline2x;
+    return UpscaleMode::Off;
+}
+
+void upscale_rgb24(const std::vector<uint8_t>& src, int src_w, int src_h,
+                   UpscaleMode mode,
+                   std::vector<uint8_t>& dst, int& dst_w, int& dst_h) {
+    if (src_w <= 0 || src_h <= 0 ||
+        src.size() < static_cast<size_t>(src_w) * static_cast<size_t>(src_h) * 3u) {
+        dst.clear();
+        dst_w = 0;
+        dst_h = 0;
+        return;
+    }
+
+    if (mode == UpscaleMode::Off) {
+        dst = src;
+        dst_w = src_w;
+        dst_h = src_h;
+        return;
+    }
+
+    dst_w = src_w * 2;
+    dst_h = src_h * 2;
+    switch (mode) {
+        case UpscaleMode::Bilinear2x:
+            upscale_bilinear_2x(src, src_w, src_h, dst);
+            break;
+        case UpscaleMode::Scale2x:
+            upscale_scale2x(src, src_w, src_h, dst);
+            break;
+        case UpscaleMode::CasSharpen2x:
+            upscale_cas_2x(src, src_w, src_h, dst);
+            break;
+        case UpscaleMode::CrtScanline2x:
+            upscale_crt_2x(src, src_w, src_h, dst);
+            break;
+        case UpscaleMode::Off:
+            break;
+    }
+}
+
+}  // namespace hauzer

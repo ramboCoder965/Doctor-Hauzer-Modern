@@ -143,4 +143,56 @@ inline MappedXrInput map_xr_controllers(const XrControllerState& st, float deadz
     return out;
 }
 
+// 6DoF VR Head-Look steering: translates tracked headset yaw relative to the user's
+// seated forward direction into smooth in-game turning (ideal for First-Person VR).
+class HeadLookTracker {
+public:
+    void recenter(float current_yaw_rad) {
+        ref_yaw_ = current_yaw_rad;
+        initialized_ = true;
+    }
+
+    // Returns PAD_LEFT or PAD_RIGHT when head yaw exceeds deadzone_rad (~12 deg).
+    uint32_t update(float current_yaw_rad, bool enabled, float deadzone_rad = 0.21f) {
+        if (!initialized_) {
+            recenter(current_yaw_rad);
+            return 0;
+        }
+        if (!enabled) return 0;
+
+        float delta = current_yaw_rad - ref_yaw_;
+        const float kPi = 3.14159265358979323846f;
+        while (delta > kPi) delta -= 2.0f * kPi;
+        while (delta < -kPi) delta += 2.0f * kPi;
+
+        if (delta > deadzone_rad) {
+            return PAD_LEFT;   // Positive yaw in OpenXR is counter-clockwise (turn left).
+        }
+        if (delta < -deadzone_rad) {
+            return PAD_RIGHT;  // Negative yaw is clockwise (turn right).
+        }
+        return 0;
+    }
+
+    float reference_yaw() const { return ref_yaw_; }
+
+private:
+    float ref_yaw_ = 0.0f;
+    bool initialized_ = false;
+};
+
+// Curved immersive VR cylinder geometry parameters (for XR_KHR_composition_layer_cylinder).
+struct ImmersiveCylinder {
+    float radius_meters = 1.85f;
+    float central_angle_rad = 1.25f;  // ~71.6 deg horizontal FOV arc
+    float aspect_ratio = 4.0f / 3.0f;
+    Pose pose{{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
+
+    void recenter(const Vec3& head_pos, float head_yaw_rad) {
+        pose.position = head_pos;
+        float half = head_yaw_rad * 0.5f;
+        pose.orientation = {0.0f, std::sin(half), 0.0f, std::cos(half)};
+    }
+};
+
 }  // namespace hauzer::xr
