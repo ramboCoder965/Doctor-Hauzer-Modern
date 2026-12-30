@@ -84,6 +84,13 @@ class AuditToolsTest(unittest.TestCase):
                     self.assertIn(message, result.stderr)
                     self.assertFalse((root / "opera-run").exists())
 
+    def test_verify_disc_tree_rejects_incomplete_directory(self):
+        from build_project import verify_disc_tree
+
+        with TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "Expected 366 disc files"):
+                verify_disc_tree(Path(directory), write_manifest=False)
+
 
 if __name__ == "__main__":
     unittest.main()

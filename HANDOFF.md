@@ -5,8 +5,18 @@ Run commands from the checkout root. The upstream base is `vs-sr-dev/pc-doctorha
 ## Project decisions
 
 - Target native Windows and Linux desktop builds, a standalone Quest 3 Android ARM64 build, and a standalone Steam Frame Linux ARM64 build. The first headset milestone uses a seated virtual screen.
-- On first launch, show **English** first and highlight it by default, with **日本語** second. An immediate confirm selects English. Consume that input and wait for release before forwarding controls to the game. Save the choice in host preferences, allow changes in settings, and keep it independent of game saves. The picker and English localization are planned frontend work.
+- On first launch, show **English** first and highlight it by default, with **日本語** second. An immediate confirm selects English. Consume that input and wait for release before forwarding controls to the game. Save the choice in host preferences, allow changes in settings, and keep it independent of game saves. Implemented in [hauzer_prefs.h](src/core/hauzer_prefs.h) and [hauzer_prefs.cpp](src/core/hauzer_prefs.cpp), shared by the desktop and XR frontends, with starter English resource pack in [en.tsv](assets/localization/en.tsv) and text surface inventory in [docs/13-text-surfaces-and-localization.md](docs/13-text-surfaces-and-localization.md).
 - Keep the supplied archive, BIOS files, extracted programs, generated game artifacts, emulator saves and checkpoints, and audit output local. The checkout ignores `build/`. The original archive and BIOS are in the sibling `Original Media` directory.
+
+## Build and test entry points
+
+- **Project build wrapper**: [tools/build_project.py](tools/build_project.py) wraps disc extraction (`extract`), disc validation & Shift-JIS manifest generation (`verify-disc`), host-side expanded module generation (`generate`), and CMake/Ninja compilation (`build`).
+- **Shared host core**: `hauzer_core` ([src/core/hauzer_session.h](src/core/hauzer_session.h), [src/core/hauzer_prefs.h](src/core/hauzer_prefs.h)) provides cooperative pause/resume/stop (no `std::_Exit`), per-user save and preference paths, the first-launch language picker, and synthetic test pattern mode.
+- **Desktop SDL3 frontend**: `hauzer_desktop` ([src/desktop/hauzer_desktop.cpp](src/desktop/hauzer_desktop.cpp)) uses `hauzer_core`, supports `F2` host settings language switching without touching `nvram.bin`, and passed both synthetic and disc-backed cooperative boot/shutdown smoke tests.
+- **Shared OpenXR/Vulkan presenter**: `hauzer_xr_presenter` ([src/xr/xr_presenter.h](src/xr/xr_presenter.h), [src/xr/xr_screen_math.h](src/xr/xr_screen_math.h)) implements a 4:3 seated recenterable virtual screen with quad-layer preference, projection fallback, lazy texture upload on new guest fields, and dual-controller Quest 3 / Steam Frame bindings.
+- **Quest 3 Android ARM64 project**: Gradle/NDK `arm64-v8a` project under [android/](android/app/build.gradle) packaging `hauzer_core`, `hauzer_xr_presenter`, OpenXR Android loader 1.1.43, Vulkan quad swapchain, AAudio 44.1 kHz stereo output, NativeActivity lifecycle glue, and separated disc/saves/prefs storage. Built and verified on physical Quest 3 (`app-debug.apk` installed and launched cleanly with Meta's OpenXR runtime and 3 SRGB Vulkan swapchain images).
+- **Steam Frame Linux ARM64 target**: `steam-frame-arm64` and `xr-linux` presets in [CMakePresets.json](CMakePresets.json) with standalone launcher [tools/steam_frame_launch.sh](tools/steam_frame_launch.sh) and tester instructions in [docs/14-tester-guide.md](docs/14-tester-guide.md).
+- **Disc-free CI**: [.github/workflows/ci.yml](.github/workflows/ci.yml) runs Linux x86-64 and Windows x86-64 MSYS2/Clang synthetic builds and tests.
 
 ## How 3dokit is used
 

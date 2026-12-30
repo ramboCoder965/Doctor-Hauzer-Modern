@@ -1,0 +1,163 @@
+#include "hauzer_prefs.h"
+#include "hauzer_session.h"
+
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace hauzer;
+
+#define CHECK(cond)                                                                      \
+    do {                                                                                 \
+        if (!(cond)) {                                                                   \
+            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);        \
+            return 1;                                                                    \
+        }                                                                                \
+    } while (0)
+
+static int test_language_picker_and_persistence(const fs::path& tmp) {
+    fs::path prefs_file = tmp / "prefs.ini";
+    fs::path nvram_file = tmp / "nvram" / "nvram.bin";
+    fs::create_directories(nvram_file.parent_path());
+    {
+        std::ofstream nf(nvram_file, std::ios::binary);
+        std::vector<uint8_t> dummy(32768, 0x5A);
+        nf.write(reinterpret_cast<const char*>(dummy.data()), static_cast<std::streamsize>(dummy.size()));
+    }
+
+    // 1. Fresh profile: English is first (index 0) and highlighted by default.
+    LanguagePicker picker(prefs_file.string());
+    CHECK(picker.init_from_prefs());
+    CHECK(picker.active());
+    CHECK(!picker.input_ready_for_game());
+    CHECK(picker.highlighted_index() == 0);
+
+    // 2. Immediate confirm selects English and holds in WaitingForRelease until released.
+    LanguagePicker::Input held_confirm{false, false, true, false};
+    CHECK(picker.update(held_confirm));
+    CHECK(picker.confirmed_language() == Language::English);
+    CHECK(picker.phase() == LanguagePicker::Phase::WaitingForRelease);
+    CHECK(!picker.input_ready_for_game());
+
+    // Still holding confirm -> must remain blocked from forwarding to game.
+    CHECK(picker.update(held_confirm));
+    CHECK(!picker.input_ready_for_game());
+
+    // Release confirm -> picker hides and game input is unblocked.
+    LanguagePicker::Input released{false, false, false, false};
+    CHECK(picker.update(released));
+    CHECK(!picker.active());
+    CHECK(picker.input_ready_for_game());
+
+    // 3. Relaunch with saved English preference skips the picker.
+    LanguagePicker relaunch(prefs_file.string());
+    CHECK(!relaunch.init_from_prefs());
+    CHECK(!relaunch.active());
+    CHECK(relaunch.confirmed_language() == Language::English);
+
+    // 4. Open in host settings, move down to Japanese, confirm, release.
+    relaunch.open_in_settings();
+    CHECK(relaunch.active());
+    CHECK(relaunch.highlighted_index() == 0);
+    relaunch.update({false, true, false, false});
+    CHECK(relaunch.highlighted_index() == 1);
+    relaunch.update({false, false, false, false});
+    relaunch.update({false, false, true, false});
+    CHECK(relaunch.confirmed_language() == Language::Japanese);
+    CHECK(relaunch.phase() == LanguagePicker::Phase::WaitingForRelease);
+    relaunch.update({false, false, false, false});
+    CHECK(relaunch.input_ready_for_game());
+
+    // 5. Verify nvram.bin was untouched by language changes.
+    std::ifstream nf(nvram_file, std::ios::binary);
+    std::vector<uint8_t> nv_after((std::istreambuf_iterator<char>(nf)), std::istreambuf_iterator<char>());
+    CHECK(nv_after.size() == 32768);
+    CHECK(nv_after[0] == 0x5A && nv_after[32767] == 0x5A);
+
+    // 6. Overlay rendering produces non-zero pixels without crashing.
+    relaunch.open_in_settings();
+    std::vector<uint8_t> fb(320 * 240 * 3, 0);
+    relaunch.render_overlay(fb, 320, 240);
+    bool any_nonzero = false;
+    for (uint8_t b : fb) {
+        if (b != 0) { any_nonzero = true; break; }
+    }
+    CHECK(any_nonzero);
+    return 0;
+}
+
+static int test_localization_pack(const fs::path& tsv_path) {
+    LocalizationPack pack;
+    CHECK(pack.load_tsv(tsv_path.string()));
+    CHECK(pack.string_count() >= 10);
+    CHECK(pack.translate("menu.start", "START_JA") == "START GAME");
+    CHECK(pack.translate("missing.key", "FALLBACK_JA") == "FALLBACK_JA");
+    CHECK(pack.subtitle_at("opening", 2.0).find("1952") != std::string::npos);
+    CHECK(pack.subtitle_at("opening", 99.0).empty());
+    return 0;
+}
+
+static int test_synthetic_session_lifecycle() {
+    HostSession session;
+    SessionConfig cfg;
+    cfg.synthetic_test_pattern = true;
+    CHECK(session.start(cfg));
+    CHECK(session.is_running());
+
+    std::vector<uint8_t> rgb;
+    int w = 0, h = 0;
+    uint64_t seq = 0;
+    for (int i = 0; i < 40 && seq < 2; ++i) {
+        session.poll_frame(rgb, w, h, seq);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(seq >= 2);
+    CHECK(w == 320 && h == 240);
+    CHECK(rgb.size() == 320u * 240u * 3u);
+
+    // Pause -> frame sequence must stabilize.
+    session.pause();
+    CHECK(session.is_paused());
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    session.poll_frame(rgb, w, h, seq);
+    uint64_t paused_seq = seq;
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    CHECK(!session.poll_frame(rgb, w, h, seq));
+    CHECK(seq == paused_seq);
+
+    // Resume -> frame sequence advances again.
+    session.resume();
+    CHECK(!session.is_paused());
+    for (int i = 0; i < 40 && seq == paused_seq; ++i) {
+        session.poll_frame(rgb, w, h, seq);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(seq > paused_seq);
+
+    // Cooperative stop -> joins cleanly.
+    session.stop();
+    CHECK(!session.is_running());
+    CHECK(session.exit_code() == 0);
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    fs::path tmp = fs::temp_directory_path() / "hauzer_core_test";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp, ec);
+
+    if (test_language_picker_and_persistence(tmp) != 0) return 1;
+    if (argc >= 2) {
+        if (test_localization_pack(argv[1]) != 0) return 1;
+    }
+    if (test_synthetic_session_lifecycle() != 0) return 1;
+
+    fs::remove_all(tmp, ec);
+    std::printf("test_hauzer_core: ALL PASSED\n");
+    return 0;
+}

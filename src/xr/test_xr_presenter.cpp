@@ -1,0 +1,85 @@
+#include "xr_screen_math.h"
+
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+using namespace hauzer;
+using namespace hauzer::xr;
+
+#define CHECK(cond)                                                                      \
+    do {                                                                                 \
+        if (!(cond)) {                                                                   \
+            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);        \
+            return 1;                                                                    \
+        }                                                                                \
+    } while (0)
+
+int main() {
+    // 1. Virtual screen preserves 4:3 aspect ratio and recenters upright at viewer yaw.
+    VirtualScreen screen;
+    CHECK(std::fabs((screen.width_meters / screen.height_meters) - (4.0f / 3.0f)) < 1e-4f);
+
+    screen.recenter({1.0f, 1.4f, 0.5f}, 0.0f);
+    CHECK(std::fabs(screen.pose.position.x - 1.0f) < 1e-4f);
+    CHECK(std::fabs(screen.pose.position.y - 1.4f) < 1e-4f);
+    CHECK(std::fabs(screen.pose.position.z - (0.5f - screen.distance_meters)) < 1e-4f);
+    CHECK(std::fabs(screen.pose.orientation.x) < 1e-4f);
+    CHECK(std::fabs(screen.pose.orientation.z) < 1e-4f);
+
+    // 90 degrees left yaw -> screen sits at -X from head position.
+    const float half_pi = 1.57079632679f;
+    screen.recenter({0.0f, 1.2f, 0.0f}, half_pi);
+    CHECK(std::fabs(screen.pose.position.x - (-screen.distance_meters)) < 1e-3f);
+    CHECK(std::fabs(screen.pose.position.y - 1.2f) < 1e-3f);
+    CHECK(std::fabs(screen.pose.position.z) < 1e-3f);
+
+    // 2. TextureUploadTracker uploads only on new sequence numbers (reuses texture across XR refresh).
+    TextureUploadTracker tracker;
+    std::vector<uint8_t> rgb(320 * 240 * 3, 0);
+    rgb[0] = 10; rgb[1] = 20; rgb[2] = 30;
+
+    CHECK(tracker.update_from_rgb24(rgb, 320, 240, 1));
+    CHECK(tracker.upload_count() == 1);
+    CHECK(tracker.rgba().size() == 320u * 240u * 4u);
+    CHECK(tracker.rgba()[0] == 10 && tracker.rgba()[1] == 20 && tracker.rgba()[2] == 30 && tracker.rgba()[3] == 255);
+
+    // Same seq -> must NOT re-upload.
+    CHECK(!tracker.update_from_rgb24(rgb, 320, 240, 1));
+    CHECK(tracker.upload_count() == 1);
+
+    // New seq -> uploads once.
+    CHECK(tracker.update_from_rgb24(rgb, 320, 240, 2));
+    CHECK(tracker.upload_count() == 2);
+
+    // 3. Dual-controller mapping covers all 3DO buttons + recenter + host settings.
+    XrControllerState st{};
+    st.left_stick_x = -0.8f;
+    st.left_stick_y = 0.8f;
+    st.btn_a = true;
+    st.btn_b = true;
+    st.btn_x = true;
+    st.btn_y = true;
+    st.left_trigger = true;
+    st.right_trigger = true;
+    st.menu_button = true;
+    st.left_grip = true;
+    st.right_grip = true;
+    st.right_thumbstick_click = true;
+
+    MappedXrInput mapped = map_xr_controllers(st);
+    CHECK((mapped.pad_bits & PAD_LEFT) != 0);
+    CHECK((mapped.pad_bits & PAD_UP) != 0);
+    CHECK((mapped.pad_bits & PAD_A) != 0);
+    CHECK((mapped.pad_bits & PAD_B) != 0);
+    CHECK((mapped.pad_bits & PAD_C) != 0);
+    CHECK((mapped.pad_bits & PAD_X) != 0);
+    CHECK((mapped.pad_bits & PAD_P) != 0);
+    CHECK((mapped.pad_bits & PAD_L) != 0);
+    CHECK((mapped.pad_bits & PAD_R) != 0);
+    CHECK(mapped.recenter_requested);
+    CHECK(mapped.host_menu_requested);
+
+    std::printf("test_xr_presenter: ALL PASSED\n");
+    return 0;
+}

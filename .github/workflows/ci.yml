@@ -1,0 +1,66 @@
+name: Disc-Free CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build python3 python3-pip pkg-config \
+            libvulkan-dev libopenxr-dev
+
+      - name: Install Python requirements
+        run: python3 -m pip install --break-system-packages -r requirements-desktop.txt
+
+      - name: Build and test desktop-headless
+        run: |
+          cmake --preset desktop-headless
+          cmake --build --preset desktop-headless
+          ctest --preset desktop-headless
+
+  windows-x86_64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-clang
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-sdl3
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python requirements
+        shell: pwsh
+        run: python -m pip install -r requirements-desktop.txt
+
+      - name: Build and test desktop-headless and desktop-sdl
+        run: |
+          cmake --preset desktop-headless
+          cmake --build --preset desktop-headless
+          ctest --preset desktop-headless
+          cmake --preset desktop-sdl
+          cmake --build --preset desktop-sdl
+          ctest --preset desktop-sdl

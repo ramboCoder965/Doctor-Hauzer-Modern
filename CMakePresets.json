@@ -8,7 +8,8 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_CXX_COMPILER": "clang++",
-        "HAUZER_WITH_SDL": "OFF"
+        "HAUZER_WITH_SDL": "OFF",
+        "HAUZER_WITH_XR": "OFF"
       }
     },
     {
@@ -17,6 +18,29 @@
       "binaryDir": "${sourceDir}/build/desktop-sdl",
       "cacheVariables": {
         "HAUZER_WITH_SDL": "ON"
+      }
+    },
+    {
+      "name": "xr-linux",
+      "inherits": "desktop-headless",
+      "binaryDir": "${sourceDir}/build/xr-linux",
+      "cacheVariables": {
+        "HAUZER_WITH_XR": "ON"
+      }
+    },
+    {
+      "name": "steam-frame-arm64",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/steam-frame-arm64",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_SYSTEM_NAME": "Linux",
+        "CMAKE_SYSTEM_PROCESSOR": "aarch64",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_CXX_FLAGS": "--target=aarch64-linux-gnu",
+        "HAUZER_WITH_SDL": "OFF",
+        "HAUZER_WITH_XR": "ON",
+        "BUILD_TESTING": "OFF"
       }
     }
   ],
@@ -28,6 +52,14 @@
     {
       "name": "desktop-sdl",
       "configurePreset": "desktop-sdl"
+    },
+    {
+      "name": "xr-linux",
+      "configurePreset": "xr-linux"
+    },
+    {
+      "name": "steam-frame-arm64",
+      "configurePreset": "steam-frame-arm64"
     }
   ],
   "testPresets": [
@@ -41,6 +73,13 @@
     {
       "name": "desktop-sdl",
       "configurePreset": "desktop-sdl",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "xr-linux",
+      "configurePreset": "xr-linux",
       "output": {
         "outputOnFailure": true
       }

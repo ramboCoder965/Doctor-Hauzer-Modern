@@ -21,3 +21,12 @@ __pycache__/
 
 # the private brief for each session
 PROMPT.md
+
+# Local Android Gradle / NDK build outputs and APKs
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+*.apk
+*.aab

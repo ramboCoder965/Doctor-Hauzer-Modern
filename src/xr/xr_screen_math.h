@@ -1,0 +1,146 @@
+#pragma once
+
+#include "hauzer_session.h"
+
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace hauzer::xr {
+
+struct Vec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+struct Quat {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float w = 1.0f;
+};
+
+struct Pose {
+    Quat orientation{};
+    Vec3 position{};
+};
+
+// Seated, recenterable virtual screen geometry preserving original 4:3 aspect ratio.
+struct VirtualScreen {
+    static constexpr float kAspectRatio = 4.0f / 3.0f;
+    float width_meters = 2.0f;
+    float height_meters = 2.0f / kAspectRatio;  // 1.5m
+    float distance_meters = 2.2f;
+    Pose pose{{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -2.2f}};
+
+    // Recenter the virtual screen directly in front of the user's current seated head pose.
+    // Keeps the screen upright (zero pitch and roll) facing the viewer.
+    void recenter(const Vec3& head_pos, float head_yaw_rad) {
+        float sin_y = std::sin(head_yaw_rad);
+        float cos_y = std::cos(head_yaw_rad);
+        // Forward direction in OpenXR right-handed coordinates (-Z is forward at yaw=0).
+        pose.position.x = head_pos.x - sin_y * distance_meters;
+        pose.position.y = head_pos.y;
+        pose.position.z = head_pos.z - cos_y * distance_meters;
+
+        float half = head_yaw_rad * 0.5f;
+        pose.orientation.x = 0.0f;
+        pose.orientation.y = std::sin(half);
+        pose.orientation.z = 0.0f;
+        pose.orientation.w = std::cos(half);
+    }
+
+    static float extract_yaw(const Quat& q) {
+        float siny_cosp = 2.0f * (q.w * q.y + q.x * q.z);
+        float cosy_cosp = 1.0f - 2.0f * (q.y * q.y + q.z * q.z);
+        return std::atan2(siny_cosp, cosy_cosp);
+    }
+};
+
+// Tracks guest field sequence numbers so GPU texture uploads happen only when a new
+// 3DO field arrives (~59.94 Hz), reusing the last texture across 72/90/120 Hz XR frames.
+class TextureUploadTracker {
+public:
+    bool update_from_rgb24(const std::vector<uint8_t>& rgb, int width, int height, uint64_t seq) {
+        if (seq == last_seq_ || width <= 0 || height <= 0) return false;
+        size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height) * 3u;
+        if (rgb.size() < expected) return false;
+
+        width_ = width;
+        height_ = height;
+        last_seq_ = seq;
+        rgba_.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+
+        const uint8_t* src = rgb.data();
+        uint8_t* dst = rgba_.data();
+        size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
+        for (size_t i = 0; i < pixels; ++i) {
+            dst[0] = src[0];
+            dst[1] = src[1];
+            dst[2] = src[2];
+            dst[3] = 255;
+            src += 3;
+            dst += 4;
+        }
+        ++upload_count_;
+        return true;
+    }
+
+    int width() const { return width_; }
+    int height() const { return height_; }
+    uint64_t last_seq() const { return last_seq_; }
+    uint64_t upload_count() const { return upload_count_; }
+    const std::vector<uint8_t>& rgba() const { return rgba_; }
+
+private:
+    int width_ = 0;
+    int height_ = 0;
+    uint64_t last_seq_ = 0;
+    uint64_t upload_count_ = 0;
+    std::vector<uint8_t> rgba_;
+};
+
+// Unified dual-controller XR input state (Quest 3 Touch Plus & Steam Frame / Index).
+struct XrControllerState {
+    float left_stick_x = 0.0f;
+    float left_stick_y = 0.0f;
+    bool btn_a = false;            // Right A / South -> 3DO A
+    bool btn_b = false;            // Right B / East  -> 3DO B
+    bool btn_x = false;            // Left X / West   -> 3DO C
+    bool btn_y = false;            // Left Y / North  -> 3DO X (Stop/Select)
+    bool left_trigger = false;     // Left Trigger    -> 3DO L
+    bool right_trigger = false;    // Right Trigger   -> 3DO R
+    bool left_grip = false;        // Hold both grips or thumbstick click -> Recenter
+    bool right_grip = false;
+    bool menu_button = false;      // Left Menu       -> 3DO P (Start/Pause)
+    bool right_thumbstick_click = false;  // Host settings / Language picker
+};
+
+struct MappedXrInput {
+    uint32_t pad_bits = 0;
+    bool recenter_requested = false;
+    bool host_menu_requested = false;
+};
+
+inline MappedXrInput map_xr_controllers(const XrControllerState& st, float deadzone = 0.35f) {
+    MappedXrInput out{};
+    if (st.left_stick_x < -deadzone) out.pad_bits |= PAD_LEFT;
+    if (st.left_stick_x > deadzone)  out.pad_bits |= PAD_RIGHT;
+    if (st.left_stick_y > deadzone)  out.pad_bits |= PAD_UP;
+    if (st.left_stick_y < -deadzone) out.pad_bits |= PAD_DOWN;
+
+    if (st.btn_a) out.pad_bits |= PAD_A;
+    if (st.btn_b) out.pad_bits |= PAD_B;
+    if (st.btn_x) out.pad_bits |= PAD_C;
+    if (st.btn_y) out.pad_bits |= PAD_X;
+    if (st.menu_button) out.pad_bits |= PAD_P;
+    if (st.left_trigger) out.pad_bits |= PAD_L;
+    if (st.right_trigger) out.pad_bits |= PAD_R;
+
+    out.recenter_requested = (st.left_grip && st.right_grip);
+    out.host_menu_requested = st.right_thumbstick_click;
+    return out;
+}
+
+}  // namespace hauzer::xr

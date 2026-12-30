@@ -1,0 +1,65 @@
+# Doctor Hauzer Optional English Localization Resource Pack (TSV)
+# Format:
+#   STR<TAB><key><TAB><english_text>
+#   SUB<TAB><stream_id><TAB><start_sec><TAB><end_sec><TAB><english_subtitle>
+#
+# Missing keys automatically fall back to the original Japanese text.
+
+# Menus and host UI
+STR	menu.start	START GAME
+STR	menu.continue	CONTINUE
+STR	menu.operation	CONTROLS
+STR	menu.language	LANGUAGE
+STR	picker.title	SELECT LANGUAGE
+STR	picker.english	ENGLISH
+STR	picker.japanese	JAPANESE (NIHONGO)
+STR	save.slot_empty	EMPTY SLOT
+STR	save.low_space	LOW BACKUP MEMORY - PRESS X FOR MANAGER
+STR	save.saved	GAME SAVED
+STR	save.loaded	SAVE LOADED
+STR	hud.loading	NOW LOADING...
+STR	hud.paused	PAUSED
+STR	hud.game_over	GAME OVER
+STR	hud.end	END
+
+# Camera modes
+STR	camera.third_person	THIRD-PERSON VIEW
+STR	camera.overhead	OVERHEAD VIEW
+STR	camera.first_person	FIRST-PERSON VIEW
+
+# Floor and area labels (floor001..003)
+STR	floor.001	GROUND FLOOR
+STR	floor.002	SECOND FLOOR
+STR	floor.003	UNDERGROUND
+
+# Key items
+STR	item.clock_key	CLOCK KEY
+STR	item.red_key	RED KEY
+STR	item.map	MANSION MAP
+STR	item.diary	DIARY
+STR	item.brass_key	BRASS KEY
+STR	item.oil_can	OIL CAN
+STR	item.axe	AXE
+STR	item.candlestick	CANDLESTICK
+STR	item.shotgun	SHOTGUN
+STR	item.crowbar	CROWBAR
+STR	item.lighter	LIGHTER
+STR	item.wood_key	WOODEN KEY
+STR	item.gold_key	GOLD KEY
+STR	item.portrait	FRAMED PORTRAIT
+STR	item.dynamite	DYNAMITE
+STR	item.bone_key	BONE KEY
+
+# Timed English subtitles for OrgData/stream/* (OPDS, SLDS, STDS, TRDS, PADDS, MESDS, GODS, EDDS)
+SUB	opening	0.5	4.0	1952 - Dr. Hauzer vanishes without a trace.
+SUB	opening	4.5	8.5	Rumors surround his secluded cliffside mansion.
+SUB	opening	9.0	13.5	As a young journalist, you set out to uncover the truth.
+SUB	OPDS	0.5	4.0	1952 - Dr. Hauzer vanishes without a trace.
+SUB	OPDS	4.5	8.5	Rumors surround his secluded cliffside mansion.
+SUB	OPDS	9.0	13.5	As a young journalist, you set out to uncover the truth.
+SUB	PADDS	0.5	5.0	Control Pad Guide: Move, inspect, switch camera, and open inventory.
+SUB	GODS	0.5	4.0	Your investigation ends in the mansion.
+SUB	ending	1.0	5.5	The mansion collapses behind you as you escape.
+SUB	ending	6.0	11.0	The mystery of Doctor Hauzer is finally laid to rest.
+SUB	EDDS	1.0	5.5	The mansion collapses behind you as you escape.
+SUB	EDDS	6.0	11.0	The mystery of Doctor Hauzer is finally laid to rest.
