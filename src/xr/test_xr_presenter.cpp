@@ -66,6 +66,7 @@ int main() {
     st.menu_button = true;
     st.left_grip = true;
     st.right_grip = true;
+    st.left_thumbstick_click = true;
     st.right_thumbstick_click = true;
 
     MappedXrInput mapped = map_xr_controllers(st);
@@ -80,6 +81,10 @@ int main() {
     CHECK((mapped.pad_bits & PAD_R) != 0);
     CHECK(mapped.recenter_requested);
     CHECK(mapped.host_menu_requested);
+
+    // Single stick click (only R3 without L3) must NOT open the L3+R3 host menu.
+    st.left_thumbstick_click = false;
+    CHECK(!map_xr_controllers(st).host_menu_requested);
 
     // 4. 6DoF Head-Look steering converts head yaw into PAD_LEFT / PAD_RIGHT beyond deadzone.
     HeadLookTracker head_look;

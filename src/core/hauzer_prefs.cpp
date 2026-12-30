@@ -137,8 +137,8 @@ bool load_preferences(const std::string& path, HostPreferences& out) {
             else out.vr_mode = VrDisplayMode::Stereo3D;
         } else if (k == "vr_head_look") {
             out.vr_head_look = (v != "0" && v != "false");
-        } else if (k == "dynamic_lighting") {
-            out.dynamic_lighting = (v != "0" && v != "false");
+        } else if (k == "moody_lighting" || k == "dynamic_lighting") {
+            out.moody_lighting = (v != "0" && v != "false");
         } else if (k == "quad_layer_preferred") {
             out.quad_layer_preferred = (v != "0" && v != "false");
         }
@@ -164,7 +164,7 @@ bool save_preferences(const std::string& path, const HostPreferences& prefs) {
     out << "upscale_mode=" << upscale_mode_id(prefs.upscale_mode) << "\n";
     out << "vr_mode=" << vrm << "\n";
     out << "vr_head_look=" << (prefs.vr_head_look ? "1" : "0") << "\n";
-    out << "dynamic_lighting=" << (prefs.dynamic_lighting ? "1" : "0") << "\n";
+    out << "moody_lighting=" << (prefs.moody_lighting ? "1" : "0") << "\n";
     out << "quad_layer_preferred=" << (prefs.quad_layer_preferred ? "1" : "0") << "\n";
     return static_cast<bool>(out);
 }
@@ -243,7 +243,7 @@ bool LanguagePicker::update(const Input& in) {
                 prefs_.vr_head_look = !prefs_.vr_head_look;
                 save_preferences(prefs_path_, prefs_);
             } else if (selected_index_ == 4) {
-                prefs_.dynamic_lighting = !prefs_.dynamic_lighting;
+                prefs_.moody_lighting = !prefs_.moody_lighting;
                 save_preferences(prefs_path_, prefs_);
             } else if (selected_index_ == 5 && confirm_edge) {
                 phase_ = Phase::WaitingForRelease;
@@ -365,7 +365,7 @@ void LanguagePicker::render_overlay(std::vector<uint8_t>& rgb, int width, int he
         std::string("UPSCALE: ") + upscale_mode_label(prefs_.upscale_mode),
         std::string("VR: ") + vr_label,
         std::string("HEAD LOOK: ") + (prefs_.vr_head_look ? "ON" : "OFF"),
-        std::string("DYN LIGHT: ") + (prefs_.dynamic_lighting ? "ON" : "OFF"),
+        std::string("MOODY LIGHT: ") + (prefs_.moody_lighting ? "ON" : "OFF"),
         "RESUME GAME",
     };
 

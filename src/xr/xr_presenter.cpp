@@ -81,7 +81,8 @@ struct XrPresenter::Impl {
     XrAction act_menu = XR_NULL_HANDLE;
     XrAction act_lgrip = XR_NULL_HANDLE;
     XrAction act_rgrip = XR_NULL_HANDLE;
-    XrAction act_host_menu = XR_NULL_HANDLE;
+    XrAction act_l3 = XR_NULL_HANDLE;
+    XrAction act_r3 = XR_NULL_HANDLE;
     XrSessionState session_state = XR_SESSION_STATE_UNKNOWN;
     bool session_running = false;
     bool first_frame_uploaded = false;
@@ -428,7 +429,8 @@ struct XrPresenter::Impl {
         st.menu_button = get_bool(act_menu);
         st.left_grip = get_bool(act_lgrip);
         st.right_grip = get_bool(act_rgrip);
-        st.right_thumbstick_click = get_bool(act_host_menu);
+        st.left_thumbstick_click = get_bool(act_l3);
+        st.right_thumbstick_click = get_bool(act_r3);
         return st;
     }
 
@@ -564,7 +566,8 @@ bool XrPresenter::init(const PresenterConfig& cfg) {
     make_action(XR_ACTION_TYPE_BOOLEAN_INPUT, "pad_p", "Start / Pause", &impl_->act_menu);
     make_action(XR_ACTION_TYPE_BOOLEAN_INPUT, "left_grip", "Left Grip", &impl_->act_lgrip);
     make_action(XR_ACTION_TYPE_BOOLEAN_INPUT, "right_grip", "Right Grip", &impl_->act_rgrip);
-    make_action(XR_ACTION_TYPE_BOOLEAN_INPUT, "host_menu", "Host Settings", &impl_->act_host_menu);
+    make_action(XR_ACTION_TYPE_BOOLEAN_INPUT, "l3_click", "Left Thumbstick Click (L3)", &impl_->act_l3);
+    make_action(XR_ACTION_TYPE_BOOLEAN_INPUT, "r3_click", "Right Thumbstick Click (R3)", &impl_->act_r3);
 
     auto bind_profile = [&](const char* profile_path, const char* a_path, const char* b_path,
                             const char* x_path, const char* y_path) {
@@ -586,7 +589,8 @@ bool XrPresenter::init(const PresenterConfig& cfg) {
             {impl_->act_menu, p("/user/hand/left/input/menu/click")},
             {impl_->act_lgrip, p("/user/hand/left/input/squeeze/value")},
             {impl_->act_rgrip, p("/user/hand/right/input/squeeze/value")},
-            {impl_->act_host_menu, p("/user/hand/right/input/thumbstick/click")},
+            {impl_->act_l3, p("/user/hand/left/input/thumbstick/click")},
+            {impl_->act_r3, p("/user/hand/right/input/thumbstick/click")},
         };
         XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
         suggested.interactionProfile = profile;
@@ -841,7 +845,7 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
                                   impl_->cylinder.pose.position.z};
                 if (impl_->stereo.render_stereo_frame(
                         impl_->session, impl_->local_space, frame_state.predictedDisplayTime,
-                        light_origin, picker.dynamic_lighting(), impl_->elapsed_sec,
+                        light_origin, picker.moody_lighting(), impl_->elapsed_sec,
                         impl_->vk_cmd_buf, impl_->vk_fence, impl_->vk_queue,
                         proj_views, proj_layer)) {
                     layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader*>(&proj_layer));

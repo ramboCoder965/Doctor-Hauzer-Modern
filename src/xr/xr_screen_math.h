@@ -113,8 +113,9 @@ struct XrControllerState {
     bool right_trigger = false;    // Right Trigger   -> 3DO R
     bool left_grip = false;        // Hold both grips or thumbstick click -> Recenter
     bool right_grip = false;
-    bool menu_button = false;      // Left Menu       -> 3DO P (Start/Pause)
-    bool right_thumbstick_click = false;  // Host settings / Language picker
+    bool menu_button = false;             // Left Menu            -> 3DO P (Start/Pause)
+    bool left_thumbstick_click = false;   // L3 (with R3 -> Host Settings menu)
+    bool right_thumbstick_click = false;  // R3 (with L3 -> Host Settings menu)
 };
 
 struct MappedXrInput {
@@ -139,7 +140,7 @@ inline MappedXrInput map_xr_controllers(const XrControllerState& st, float deadz
     if (st.right_trigger) out.pad_bits |= PAD_R;
 
     out.recenter_requested = (st.left_grip && st.right_grip);
-    out.host_menu_requested = st.right_thumbstick_click;
+    out.host_menu_requested = (st.left_thumbstick_click && st.right_thumbstick_click);
     return out;
 }
 

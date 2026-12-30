@@ -28,7 +28,7 @@ struct HostPreferences {
     UpscaleMode upscale_mode = UpscaleMode::CasSharpen2x;  // Optional image upscaling
     VrDisplayMode vr_mode = VrDisplayMode::Stereo3D;       // Full stereo 3D VR default
     bool vr_head_look = true;       // 6DoF head yaw steers in-game turning in VR
-    bool dynamic_lighting = true;   // Real-time 6DoF lantern & gothic ambient lighting in VR
+    bool moody_lighting = true;     // Optional gothic moody lighting (lantern, moonlight fill, bloom, vignette)
     bool quad_layer_preferred = false;
 };
 
@@ -80,7 +80,7 @@ public:
     UpscaleMode upscale_mode() const { return prefs_.upscale_mode; }
     VrDisplayMode vr_mode() const { return prefs_.vr_mode; }
     bool vr_head_look() const { return prefs_.vr_head_look; }
-    bool dynamic_lighting() const { return prefs_.dynamic_lighting; }
+    bool moody_lighting() const { return prefs_.moody_lighting; }
     const HostPreferences& prefs() const { return prefs_; }
 
     // Render the picker / host settings overlay directly onto an RGB24 framebuffer.

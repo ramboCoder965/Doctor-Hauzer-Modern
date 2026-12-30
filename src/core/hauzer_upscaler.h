@@ -27,4 +27,8 @@ void upscale_rgb24(const std::vector<uint8_t>& src, int src_w, int src_h,
                    UpscaleMode mode,
                    std::vector<uint8_t>& dst, int& dst_w, int& dst_h);
 
+// Optional Doctor Hauzer gothic moody lighting pass for desktop RGB24 frames:
+// warm lantern center pool, cool moonlight shadow fill, soft highlight bloom, and subtle vignette.
+void apply_moody_lighting_rgb24(std::vector<uint8_t>& rgb, int width, int height, float time_sec);
+
 }  // namespace hauzer

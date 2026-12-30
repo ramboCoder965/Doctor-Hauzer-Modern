@@ -33,11 +33,12 @@ build/desktop-disc/hauzer_desktop --disc build/disc
 - **First launch**: the language picker opens with **English** highlighted by
   default and **Japanese (Nihongo)** second. Pressing Enter / A selects English
   and waits for button release before forwarding input to the game.
-- **Host settings**: press **F2** (desktop) or **Right Thumbstick Click** (VR) at any time to change:
+- **Host settings**: press **L3 + R3** (both thumbsticks clicked together on VR controllers or desktop gamepad, or **F2** on keyboard) at any time to change:
   - **Language**: `ENGLISH` / `JAPANESE` (saved independently of `nvram.bin`)
   - **Upscaling**: `OFF (SHARP 1X)`, `BILINEAR 2X`, `SCALE2X (PIXEL)`, `CAS SHARPEN 2X` (default), or `CRT SCANLINE 2X`
-  - **VR Mode**: `IMMERSIVE 3D` (curved 6DoF OpenXR cylinder layer at 640×480) or `CINEMA QUAD` (flat virtual screen)
+  - **VR Mode**: `STEREO 3D VR` (1440×1440 per eye live 3D room polygons + gothic sanctuary), `CURVED CYLINDER`, or `CINEMA QUAD`
   - **Head Look**: `ON` / `OFF` (6DoF headset yaw steers in-game turning in VR)
+  - **Moody Light**: `ON` / `OFF` (warm flickering 6DoF lantern light, cool moonlight shadow fill, soft highlight bloom, subtle drifting dust motes, depth fog, and horror vignette)
 - **Controls**: Arrow keys / D-pad / Left Stick (Move), `Z`/`X`/`C` or South/East/West
   (3DO A/B/C), `Enter`/Start (P), `Backspace`/Back (X), `Q`/`W` or L1/R1 (L/R).
 - **Saves & preferences**: stored in per-user XDG / `%APPDATA%` directories
@@ -74,7 +75,7 @@ separately in app-internal storage.
 | Left Menu | 3DO P (Start / Pause) |
 | Left / Right Trigger | 3DO L / R |
 | Hold Left + Right Grip | Recenter seated 4:3 virtual screen |
-| Right Thumbstick Click | Open Host Settings / Language picker |
+| Click L3 + R3 (both thumbsticks) | Open Host Settings (Language, Upscale, VR Mode, Head Look, Moody Light) |
 
 ### Diagnostics
 ```sh

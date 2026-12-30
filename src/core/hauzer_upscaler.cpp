@@ -225,4 +225,45 @@ void upscale_rgb24(const std::vector<uint8_t>& src, int src_w, int src_h,
     }
 }
 
+void apply_moody_lighting_rgb24(std::vector<uint8_t>& rgb, int width, int height, float time_sec) {
+    if (width <= 0 || height <= 0 ||
+        rgb.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 3u) {
+        return;
+    }
+    const float flicker = 0.96f + 0.04f * std::sin(time_sec * 6.7f) * std::cos(time_sec * 10.9f);
+    const float inv_w = 1.0f / static_cast<float>(width);
+    const float inv_h = 1.0f / static_cast<float>(height);
+
+    for (int y = 0; y < height; ++y) {
+        float ny = (static_cast<float>(y) * inv_h - 0.5f) * 2.0f;
+        uint8_t* row = rgb.data() + static_cast<size_t>(y * width) * 3u;
+        for (int x = 0; x < width; ++x) {
+            float nx = (static_cast<float>(x) * inv_w - 0.5f) * 2.0f;
+            float r2 = nx * nx + ny * ny;
+
+            // Warm lantern pool near center + gentle horror vignette toward edges.
+            float vignette = std::clamp(1.06f - 0.30f * r2, 0.52f, 1.06f);
+            float lantern = std::clamp(1.10f - 0.24f * r2, 0.78f, 1.10f) * flicker;
+
+            float r = static_cast<float>(row[0]) * (1.0f / 255.0f);
+            float g = static_cast<float>(row[1]) * (1.0f / 255.0f);
+            float b = static_cast<float>(row[2]) * (1.0f / 255.0f);
+
+            float luma = 0.299f * r + 0.587f * g + 0.114f * b;
+            // Subtle cool moonlight fill in deep shadows, warm amber lantern in midtones/highlights.
+            float shadow_w = std::clamp((0.28f - luma) * 2.5f, 0.0f, 1.0f);
+            float bloom = std::max(0.0f, luma - 0.68f) * 0.42f;
+
+            r = (r * 1.06f * lantern + bloom * 1.05f) * vignette + shadow_w * 0.015f;
+            g = (g * 0.99f * lantern + bloom * 0.92f) * vignette + shadow_w * 0.022f;
+            b = (b * 0.90f * lantern + bloom * 0.70f) * vignette + shadow_w * 0.040f;
+
+            row[0] = clamp_u8(static_cast<int>(r * 255.0f + 0.5f));
+            row[1] = clamp_u8(static_cast<int>(g * 255.0f + 0.5f));
+            row[2] = clamp_u8(static_cast<int>(b * 255.0f + 0.5f));
+            row += 3;
+        }
+    }
+}
+
 }  // namespace hauzer

@@ -196,12 +196,15 @@ int main(int argc, char** argv) {
         }
 
         const bool* keys = SDL_GetKeyboardState(nullptr);
-        bool f2 = keys[SDL_SCANCODE_F2];
-        if (f2 && !prev_f2 && !picker.active()) {
+        bool gamepad_l3_r3 = pad &&
+            SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_STICK) &&
+            SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        bool menu_chord = keys[SDL_SCANCODE_F2] || gamepad_l3_r3;
+        if (menu_chord && !prev_f2 && !picker.active()) {
             picker.open_in_settings();
             if (session_started) session.pause();
         }
-        prev_f2 = f2;
+        prev_f2 = menu_chord;
 
         uint32_t raw_bits = keyboard_pad() | gamepad_pad(pad);
 
@@ -243,6 +246,10 @@ int main(int argc, char** argv) {
         if (dirty || !tex) {
             int out_w = guest_w, out_h = guest_h;
             upscale_rgb24(guest_rgb, guest_w, guest_h, picker.upscale_mode(), display_rgb, out_w, out_h);
+            if (picker.moody_lighting() && !picker.active()) {
+                apply_moody_lighting_rgb24(display_rgb, out_w, out_h,
+                                           static_cast<float>(SDL_GetTicks()) * 0.001f);
+            }
             if (picker.active()) {
                 picker.render_overlay(display_rgb, out_w, out_h);
             }

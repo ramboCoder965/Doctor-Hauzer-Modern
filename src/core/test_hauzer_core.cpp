@@ -85,7 +85,8 @@ static int test_language_picker_and_persistence(const fs::path& tmp) {
     relaunch.update({false, false, false, false, false, false});
     CHECK(relaunch.input_ready_for_game());
 
-    // 5. Verify all 5 upscaling modes produce valid output dimensions and non-empty buffers.
+    // 5. Verify all 5 upscaling modes produce valid output dimensions and non-empty buffers,
+    // and that optional moody lighting modifies pixels cleanly without out-of-range values.
     std::vector<uint8_t> sample(16 * 12 * 3, 120);
     sample[0] = 250; sample[1] = 40; sample[2] = 80;
     for (int m = 0; m < kUpscaleModeCount; ++m) {
@@ -99,6 +100,9 @@ static int test_language_picker_and_persistence(const fs::path& tmp) {
         }
         CHECK(out.size() == static_cast<size_t>(ow) * static_cast<size_t>(oh) * 3u);
     }
+    std::vector<uint8_t> moody_buf = sample;
+    apply_moody_lighting_rgb24(moody_buf, 16, 12, 1.25f);
+    CHECK(moody_buf != sample);
 
     // 6. Verify nvram.bin was untouched by host settings changes.
     std::ifstream nf(nvram_file, std::ios::binary);
