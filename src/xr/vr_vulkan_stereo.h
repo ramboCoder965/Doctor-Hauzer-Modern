@@ -314,35 +314,41 @@ public:
             return false;
         }
 
-        // 9. Build initial 3D VR scene mesh (host-visible vertex & index buffers for fast recentering).
-        std::vector<VrVertex> init_v;
-        std::vector<uint16_t> init_i;
-        build_vr_scene_mesh({0.0f, 0.0f, 0.0f}, 0.0f, init_v, init_i);
-        index_count_ = static_cast<uint32_t>(init_i.size());
-        if (!create_host_buffer(init_v.size() * sizeof(VrVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        // 9. Allocate dynamic host-visible vertex & index buffers (supports both the
+        // gothic sanctuary portal and live 3D room polygon streams up to 8,192 verts).
+        constexpr size_t kMaxVerts = 8192;
+        constexpr size_t kMaxIndices = 16384;
+        if (!create_host_buffer(kMaxVerts * sizeof(VrVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                                 vert_buf_, vert_mem_, &vert_mapped_) ||
-            !create_host_buffer(init_i.size() * sizeof(uint16_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+            !create_host_buffer(kMaxIndices * sizeof(uint16_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                                 idx_buf_, idx_mem_, &idx_mapped_)) {
             destroy();
             return false;
         }
-        std::memcpy(vert_mapped_, init_v.data(), init_v.size() * sizeof(VrVertex));
-        std::memcpy(idx_mapped_, init_i.data(), init_i.size() * sizeof(uint16_t));
+        std::vector<VrVertex> init_v;
+        std::vector<uint16_t> init_i;
+        build_vr_scene_mesh({0.0f, 0.0f, 0.0f}, 0.0f, init_v, init_i);
+        ready_ = true;
+        update_mesh(init_v, init_i);
 
         (void)queue_family;
-        ready_ = true;
         return true;
     }
 
+    void update_mesh(const std::vector<VrVertex>& v, const std::vector<uint16_t>& i) {
+        if (!ready_ || !vert_mapped_ || !idx_mapped_ || v.empty() || i.empty()) return;
+        if (v.size() > 8192 || i.size() > 16384) return;
+        std::memcpy(vert_mapped_, v.data(), v.size() * sizeof(VrVertex));
+        std::memcpy(idx_mapped_, i.data(), i.size() * sizeof(uint16_t));
+        index_count_ = static_cast<uint32_t>(i.size());
+    }
+
     void rebuild_mesh(const Vec3& center, float yaw_rad) {
-        if (!ready_ || !vert_mapped_ || !idx_mapped_) return;
+        if (!ready_) return;
         std::vector<VrVertex> v;
         std::vector<uint16_t> i;
         build_vr_scene_mesh(center, yaw_rad, v, i);
-        if (i.size() == index_count_) {
-            std::memcpy(vert_mapped_, v.data(), v.size() * sizeof(VrVertex));
-            std::memcpy(idx_mapped_, i.data(), i.size() * sizeof(uint16_t));
-        }
+        update_mesh(v, i);
     }
 
     bool upload_game_texture(VkBuffer staging_buf, VkCommandBuffer cmd, VkFence fence, VkQueue queue) {

@@ -668,7 +668,12 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
     bool prev_recenter = false;
     bool prev_host_menu = false;
     uint64_t shown_seq = 0;
+    uint64_t scene_3d_seq = 0;
     uint64_t overlay_seq = 0;
+    GuestScene3D live_scene_3d{};
+    bool showing_live_3d = false;
+    std::vector<VrVertex> dynamic_verts;
+    std::vector<uint16_t> dynamic_indices;
     std::vector<uint8_t> guest_rgb(320 * 240 * 3, 0);
     int guest_w = 320, guest_h = 240;
 
@@ -786,6 +791,7 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
         if (guest_started && session.poll_frame(guest_rgb, guest_w, guest_h, shown_seq)) {
             need_upload = true;
         }
+        bool scene_3d_updated = guest_started && session.poll_scene_3d(live_scene_3d, scene_3d_seq);
         if (picker.active()) {
             need_upload = true;
             ++overlay_seq;
@@ -800,6 +806,25 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
             uint64_t upload_seq = shown_seq + overlay_seq + 1;
             if (uploader_.update_from_rgb24(upscaled, up_w, up_h, upload_seq)) {
                 impl_->upload_quad_rgba(uploader_.rgba(), uploader_.width(), uploader_.height());
+            }
+        }
+
+        // In Stereo3D mode, render Doctor Hauzer's live 3D room polygons whenever in a 3D room,
+        // and seamlessly show the 640x480 curved gothic portal during menus, FMV, or Host Settings.
+        if (picker.vr_mode() == VrDisplayMode::Stereo3D && impl_->stereo.ready()) {
+            bool want_live_3d = !picker.active() && !live_scene_3d.polys.empty();
+            if (want_live_3d && (scene_3d_updated || !showing_live_3d)) {
+                build_live_3d_room_mesh(live_scene_3d, impl_->cylinder.pose.position,
+                                        impl_->head_look.reference_yaw(),
+                                        dynamic_verts, dynamic_indices);
+                if (!dynamic_indices.empty()) {
+                    impl_->stereo.update_mesh(dynamic_verts, dynamic_indices);
+                    showing_live_3d = true;
+                }
+            } else if (!want_live_3d && showing_live_3d) {
+                impl_->stereo.rebuild_mesh(impl_->cylinder.pose.position,
+                                           impl_->head_look.reference_yaw());
+                showing_live_3d = false;
             }
         }
 

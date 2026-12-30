@@ -121,15 +121,24 @@ void HostSession::on_vbl(uint64_t guest_ns) {
         }
     }
 
-    // Publish latest guest video field.
+    // Publish latest guest video field and live 3D room geometry snapshot.
     std::vector<uint8_t> rgb;
     int lines = 0;
     if (pf_display_field(rgb, lines) && lines > 0) {
+        GuestScene3D captured;
+        bool has_3d = capture_guest_3d_scene(captured);
         std::lock_guard<std::mutex> lock(frame_mutex_);
         frame_rgb_.swap(rgb);
         frame_width_ = 320;
         frame_height_ = lines;
         ++frame_seq_;
+        if (has_3d) {
+            scene_3d_.polys.swap(captured.polys);
+            scene_3d_.seq = ++scene_3d_seq_;
+        } else if (!scene_3d_.polys.empty()) {
+            scene_3d_.polys.clear();
+            scene_3d_.seq = ++scene_3d_seq_;
+        }
     }
 
     if (!realtime_pacing_) return;
@@ -309,6 +318,14 @@ bool HostSession::poll_frame(std::vector<uint8_t>& out_rgb, int& out_width, int&
     out_width = frame_width_;
     out_height = frame_height_;
     in_out_seq = frame_seq_;
+    return true;
+}
+
+bool HostSession::poll_scene_3d(GuestScene3D& out_scene, uint64_t& in_out_seq) {
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    if (scene_3d_seq_ == in_out_seq) return false;
+    out_scene = scene_3d_;
+    in_out_seq = scene_3d_seq_;
     return true;
 }
 

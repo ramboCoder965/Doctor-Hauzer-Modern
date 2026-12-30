@@ -114,6 +114,21 @@ int main() {
     CHECK(indices.size() > 180);
     CHECK(sizeof(VrPushConstants) == 96);
 
+    // 7. Live 3D room polygon reconstruction from launchme (sx, sy, sz) produces valid 3D triangles & normals.
+    GuestScene3D room_scene;
+    GuestPoly3D wall{};
+    wall.n_verts = 4;
+    wall.sx[0] = 60;  wall.sy[0] = 40;  wall.sz[0] = 400;
+    wall.sx[1] = 260; wall.sy[1] = 40;  wall.sz[1] = 400;
+    wall.sx[2] = 260; wall.sy[2] = 200; wall.sz[2] = 400;
+    wall.sx[3] = 60;  wall.sy[3] = 200; wall.sz[3] = 400;
+    room_scene.polys.push_back(wall);
+    build_live_3d_room_mesh(room_scene, {0.0f, 1.2f, 0.0f}, 0.0f, verts, indices);
+    CHECK(verts.size() == 4);
+    CHECK(indices.size() == 6);
+    CHECK(verts[0].pos[2] < -1.0f);  // Placed at true 3D depth in front of viewer
+    CHECK(verts[0].normal[2] > 0.5f);  // Normal faces toward viewer for dynamic lantern lighting
+
     std::printf("test_xr_presenter: ALL PASSED\n");
     return 0;
 }

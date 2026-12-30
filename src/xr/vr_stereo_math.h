@@ -1,7 +1,9 @@
 #pragma once
 
+#include "hauzer_3d_scene.h"
 #include "xr_screen_math.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -224,6 +226,88 @@ inline void build_vr_scene_mesh(const Vec3& center, float yaw_rad,
         float b2[3] = {ix, floor_y, cz + r}, b3[3] = {ix, floor_y, cz - r};
         float n_in[3] = {nx, 0, 0};
         add_quad(b0, b1, b2, b3, n_in, 0.5f, 2.0f);
+    }
+}
+
+// Reconstructs true 3D room geometry from launchme's live 3D polygon array (sx, sy, sz)
+// for dual-eye stereoscopic 6DoF Vulkan rendering with real depth and dynamic lighting.
+inline void build_live_3d_room_mesh(const GuestScene3D& scene,
+                                    const Vec3& center, float yaw_rad,
+                                    std::vector<VrVertex>& verts,
+                                    std::vector<uint16_t>& indices) {
+    verts.clear();
+    indices.clear();
+
+    const float c = std::cos(yaw_rad);
+    const float s = std::sin(yaw_rad);
+    auto xform_pos = [&](float lx, float ly, float lz, float out[3]) {
+        out[0] = center.x + c * lx + s * lz;
+        out[1] = center.y + ly;
+        out[2] = center.z - s * lx + c * lz;
+    };
+    auto xform_nrm = [&](float nx, float ny, float nz, float out[3]) {
+        out[0] = c * nx + s * nz;
+        out[1] = ny;
+        out[2] = -s * nx + c * nz;
+    };
+
+    constexpr float kFocalPx = 220.0f;
+    constexpr float kDepthScale = 0.0045f;
+    constexpr size_t kMaxVerts = 8000;
+
+    for (const auto& poly : scene.polys) {
+        if (poly.n_verts < 3 || poly.n_verts > 4) continue;
+        if (verts.size() + poly.n_verts > kMaxVerts) break;
+
+        float lpos[4][3]{};
+        float uvs[4][2]{};
+        for (int k = 0; k < poly.n_verts; ++k) {
+            float z_m = std::clamp(static_cast<float>(poly.sz[k]) * kDepthScale, 0.35f, 24.0f);
+            float lx = ((static_cast<float>(poly.sx[k]) - 160.0f) / kFocalPx) * z_m;
+            float ly = ((120.0f - static_cast<float>(poly.sy[k])) / kFocalPx) * z_m;
+            float lz = -z_m;
+            lpos[k][0] = lx;
+            lpos[k][1] = ly;
+            lpos[k][2] = lz;
+            uvs[k][0] = std::clamp(static_cast<float>(poly.sx[k]) / 320.0f, 0.002f, 0.998f);
+            uvs[k][1] = std::clamp(static_cast<float>(poly.sy[k]) / 240.0f, 0.002f, 0.998f);
+        }
+
+        // Compute true 3D surface normal for real-time dynamic lantern lighting.
+        float e1[3] = {lpos[1][0] - lpos[0][0], lpos[1][1] - lpos[0][1], lpos[1][2] - lpos[0][2]};
+        float e2[3] = {lpos[2][0] - lpos[0][0], lpos[2][1] - lpos[0][1], lpos[2][2] - lpos[0][2]};
+        float nx = e1[1] * e2[2] - e1[2] * e2[1];
+        float ny = e1[2] * e2[0] - e1[0] * e2[2];
+        float nz = e1[0] * e2[1] - e1[1] * e2[0];
+        float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (nlen > 1e-5f) {
+            nx /= nlen; ny /= nlen; nz /= nlen;
+            // Ensure normal faces toward the viewer at local origin.
+            if (nx * lpos[0][0] + ny * lpos[0][1] + nz * lpos[0][2] > 0.0f) {
+                nx = -nx; ny = -ny; nz = -nz;
+            }
+        } else {
+            nx = 0.0f; ny = 0.0f; nz = 1.0f;
+        }
+
+        uint16_t base = static_cast<uint16_t>(verts.size());
+        for (int k = 0; k < poly.n_verts; ++k) {
+            VrVertex v{};
+            xform_pos(lpos[k][0], lpos[k][1], lpos[k][2], v.pos);
+            xform_nrm(nx, ny, nz, v.normal);
+            v.uv[0] = uvs[k][0];
+            v.uv[1] = uvs[k][1];
+            v.material = 0.0f;
+            verts.push_back(v);
+        }
+        indices.push_back(base + 0);
+        indices.push_back(base + 1);
+        indices.push_back(base + 2);
+        if (poly.n_verts == 4) {
+            indices.push_back(base + 0);
+            indices.push_back(base + 2);
+            indices.push_back(base + 3);
+        }
     }
 }
 

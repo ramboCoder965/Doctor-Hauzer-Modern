@@ -1,5 +1,7 @@
 #pragma once
 
+#include "hauzer_3d_scene.h"
+
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -79,6 +81,9 @@ public:
     // Returns true only if a newer field than `in_out_seq` is available.
     bool poll_frame(std::vector<uint8_t>& out_rgb, int& out_width, int& out_height, uint64_t& in_out_seq);
 
+    // Thread-safe polling of the latest captured 3D room polygon list from launchme.
+    bool poll_scene_3d(GuestScene3D& out_scene, uint64_t& in_out_seq);
+
     // Synchronous headless execution (useful for automated tests and CLI replays).
     int run_sync(const SessionConfig& cfg);
 
@@ -97,6 +102,8 @@ private:
     int frame_width_ = 320;
     int frame_height_ = 240;
     uint64_t frame_seq_ = 0;
+    GuestScene3D scene_3d_;
+    uint64_t scene_3d_seq_ = 0;
 
     std::mutex state_mutex_;
     std::condition_variable state_cv_;
