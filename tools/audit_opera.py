@@ -8,11 +8,13 @@ from pathlib import Path
 import shutil
 import sys
 from audit_artifacts import AUDIT_ROOT, CHECKOUT, TAG_PATTERN, write_output
+from summarize_audit import INDIRECT_COLUMNS, LAUNCHME_SEEDS, indirect_sites
 
 BUTTONS = {"b": 0, "x": 2, "start": 3, "up": 4, "down": 5, "left": 6, "right": 7, "a": 1, "c": 8, "l": 10, "r": 11}
 MAX_CODE_BYTES = 0x40000
 BITMAP_BYTES = MAX_CODE_BYTES // 4
 MAX_SECTORS = 131072
+MAX_EDGES = 256
 NVRAM_PATH = Path("opera/shared/nvram.0.srm")
 NVRAM_BYTES = 32768
 
@@ -47,6 +49,8 @@ parser.add_argument("--load-state", type=Path)
 parser.add_argument("--save-state", type=Path)
 parser.add_argument("--load-nvram", type=Path, help="copy an existing Opera NVRAM into the run")
 parser.add_argument("--allow-remap", action="store_true", help="continue coverage after a guest image unloads")
+parser.add_argument("--trace-indirect", action="store_true",
+                    help="record destinations of discovered non-folio indirect transfers")
 parser.add_argument("--snapshots", type=int, nargs="*")
 args = parser.parse_args()
 if args.frames <= 0:
@@ -85,6 +89,15 @@ AIF = import_module("3dokit.aif").AIF
 image = AIF(str(image_path))
 if not 0 < image.stub <= MAX_CODE_BYTES:
     parser.error(f"image span {image.stub:#x} exceeds the audit core's supported range")
+watched = {}
+if args.trace_indirect:
+    try:
+        program_class = import_module("3dokit.recomp.discover").Program
+        seeds = LAUNCHME_SEEDS if args.module == "launchme" else ()
+        program = program_class(str(image_path), seeds)
+        watched = indirect_sites(program)
+    except (ImportError, OSError, ValueError) as error:
+        parser.error(f"could not discover indirect transfers: {error}")
 
 save_dir = ROOT / "opera-run" / "saves" / args.tag
 try:
@@ -217,6 +230,16 @@ if args.allow_remap:
         parser.error("--allow-remap requires the core rebuilt with the current audit patch")
     core.retro_audit_reset_hits.argtypes = []
     core.retro_audit_reset_hits.restype = None
+if args.trace_indirect:
+    if not all(hasattr(core, name) for name in ("retro_audit_watch", "retro_audit_edges")):
+        parser.error("--trace-indirect requires the core rebuilt with the current audit patch")
+    core.retro_audit_watch.argtypes = [ct.c_uint32]
+    core.retro_audit_watch.restype = None
+    core.retro_audit_edges.argtypes = [ct.POINTER(ct.c_uint32), ct.c_uint32]
+    core.retro_audit_edges.restype = ct.c_uint32
+    for address in watched:
+        core.retro_audit_watch(address)
+    edge_buffer = (ct.c_uint32 * (MAX_EDGES * 2))()
 set_callback("retro_set_environment", Environment, environment)
 set_callback("retro_set_video_refresh", Video, video)
 set_callback("retro_set_audio_sample", Audio, audio)
@@ -263,12 +286,28 @@ def locate(ram):
             start = found + 1
     return None, None
 
+
+def collect_edges(mapping_base):
+    count = core.retro_audit_edges(edge_buffer, MAX_EDGES)
+    if count > MAX_EDGES:
+        raise RuntimeError("indirect trace exceeded the core's unique edge capacity")
+    edges = set()
+    for index in range(count):
+        source, target = edge_buffer[2 * index:2 * index + 2]
+        if mapping_base <= target < mapping_base + image.stub:
+            edges.add((source, "module", target - mapping_base))
+        else:
+            edges.add((source, "absolute", target))
+    return edges
+
 loaded = False
 base = None
 layout = None
 checkpoint = None
 previous_hits = b""
 accepted_hits = 0
+previous_edges = set()
+accepted_edges = set()
 core.retro_init()
 try:
     loaded = core.retro_load_game(ct.byref(GameInfo(str(cue).encode(), None, 0, None)))
@@ -295,7 +334,7 @@ try:
         core.retro_run()
         if video_error is not None:
             raise RuntimeError("could not record the video snapshot") from video_error
-        if args.allow_remap or frame % 2 == 0:
+        if args.allow_remap or args.trace_indirect or frame % 2 == 0:
             if base is not None and not all(
                 ct.string_at(memory + base + offset, len(anchor)) == anchor
                 for offset, anchor in zip(offsets, layout)
@@ -307,6 +346,8 @@ try:
                 # last validated bitmap and start a new one after locating the image.
                 accepted_hits |= int.from_bytes(previous_hits, "little")
                 core.retro_audit_reset_hits()
+                accepted_edges.update(previous_edges)
+                previous_edges.clear()
                 print(f"{args.module} unmapped at {base:#x} on frame {frame}", flush=True)
                 base, layout = None, None
             if base is None:
@@ -316,6 +357,8 @@ try:
                     print(f"{args.module} mapped at {base:#x} on frame {frame}", flush=True)
             if args.allow_remap:
                 previous_hits = ct.string_at(core.retro_audit_hits(), BITMAP_BYTES)
+                if args.trace_indirect and base is not None:
+                    previous_edges = collect_edges(base)
         if frame % 1200 == 0:
             hits = int.from_bytes(ct.string_at(core.retro_audit_hits(), BITMAP_BYTES), "little") | accepted_hits
             hit_count = hits.to_bytes(BITMAP_BYTES, "little").count(1)
@@ -329,6 +372,8 @@ try:
     bitmap = ct.string_at(core.retro_audit_hits(), BITMAP_BYTES)
     if args.allow_remap:
         bitmap = (int.from_bytes(bitmap, "little") | accepted_hits).to_bytes(BITMAP_BYTES, "little")
+    if args.trace_indirect and base is not None:
+        accepted_edges.update(collect_edges(base))
     sectors = ct.string_at(core.retro_audit_sectors(), MAX_SECTORS)
 finally:
     if loaded:
@@ -340,4 +385,11 @@ destination = ROOT / "reports" / f"opera-{args.tag}-{args.module}-offsets.tsv"
 write_output(destination, "".join(f"{index * 4:08x}\n" for index, hit in enumerate(bitmap) if hit).encode())
 destination = ROOT / "reports" / f"opera-{args.tag}-sectors.tsv"
 write_output(destination, "".join(f"{index}\n" for index, hit in enumerate(sectors) if hit).encode())
+if args.trace_indirect:
+    destination = ROOT / "reports" / f"opera-{args.tag}-{args.module}-indirect.tsv"
+    rows = ["\t".join(INDIRECT_COLUMNS) + "\n"]
+    rows.extend(f"{source:08x}\t{watched[source]}\t{scope}\t{target:08x}\n"
+                for source, scope, target in sorted(accepted_edges))
+    write_output(destination, "".join(rows).encode())
+    print(f"{len(accepted_edges)} unique indirect edges across {len(watched)} watched sites")
 print(f"{sum(bitmap)} unique {args.module} instruction addresses in {args.frames} frames")

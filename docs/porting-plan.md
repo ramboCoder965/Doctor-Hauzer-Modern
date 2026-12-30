@@ -95,6 +95,8 @@ The historical 3dokit revision `5d23270` reproduced 1,109 `launchme` entries wit
 
 The detailed comparisons, incoming-reference tables, and headless logs are under the ignored `build/coverage-audit/reports/` directory. The Ghidra import and export scripts are under `build/coverage-audit/ghidra-scripts/`. The original-disc ending and save-manager paths now have Opera reference traces. The unresolved candidates still need to be assessed against strict native runtime replays.
 
+The [expanded function inventory](11-expanded-function-inventory.md) records the later static review of the Ghidra candidates, the additional ARM routines it found, and coverage across all saved Opera address sets.
+
 ## Original-disc runtime trace
 
 The replacement BIOS files passed MAME's Japanese FZ-10 ROM verification. MAME's program-counter samples were identical with and without the disc mounted in a 15-second smoke run. [MAME Lua scripting](https://docs.mamedev.org/luascript/index.html) provided the samples, which did not establish that MAME had entered the game.

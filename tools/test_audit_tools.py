@@ -8,7 +8,7 @@ import unittest
 
 from audit_artifacts import write_output
 from make_low_space_nvram import low_space_volume
-from summarize_audit import read_trace
+from summarize_audit import read_indirect_trace, read_trace
 
 
 class AuditToolsTest(unittest.TestCase):
@@ -43,6 +43,24 @@ class AuditToolsTest(unittest.TestCase):
             path.write_text("00000003\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "invalid trace offset"):
                 read_trace(path, 16)
+
+    def test_indirect_trace_checks_site_and_target_scope(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "indirect.tsv"
+            header = "source\tkind\ttarget_scope\ttarget\n"
+            local = "00000100\tregister\tmodule\t00000200\n"
+            external = "00000100\tregister\tabsolute\t00004000\n"
+            sites = {0x100: "register"}
+            path.write_text(header + local + external + local, encoding="utf-8")
+            self.assertEqual(read_indirect_trace(path, sites, 0x300),
+                             {(0x100, "module", 0x200), (0x100, "absolute", 0x4000)})
+            for invalid in (local.replace("00000100", "00000104"),
+                            local.replace("00000200", "00000300"),
+                            external.replace("00004000", "00004002")):
+                with self.subTest(invalid=invalid):
+                    path.write_text(header + invalid, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "invalid indirect transfer"):
+                        read_indirect_trace(path, sites, 0x300)
 
     def test_invalid_replay_never_creates_save_data(self):
         runner = Path(__file__).with_name("audit_opera.py")

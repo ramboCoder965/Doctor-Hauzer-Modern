@@ -1,12 +1,48 @@
 diff --git a/libopera/opera_arm.c b/libopera/opera_arm.c
-index 22ab41a..2d4d7ea 100644
+index 22ab41a..d33685d 100644
 --- a/libopera/opera_arm.c
 +++ b/libopera/opera_arm.c
-@@ -1654,0 +1655,24 @@ static const int is_logic[] =
+@@ -1654,0 +1655,61 @@ static const int is_logic[] =
 +/* Local execution-address audit. The frontend selects a verified guest image region. */
 +static uint32_t audit_base;
 +static uint32_t audit_size;
 +static uint8_t audit_hits[0x40000 / 4];
++static uint8_t audit_watch[sizeof(audit_hits)];
++#define AUDIT_EDGE_CAPACITY 256
++static uint32_t audit_edges[AUDIT_EDGE_CAPACITY][2];
++static uint32_t audit_edge_count;
++
++__attribute__((visibility("default"))) void
++retro_audit_watch(uint32_t offset)
++{
++  if(!(offset & 3) && (offset >> 2) < sizeof(audit_watch))
++    audit_watch[offset >> 2] = 1;
++}
++
++__attribute__((visibility("default"))) uint32_t
++retro_audit_edges(uint32_t *edges, uint32_t capacity)
++{
++  if(audit_edge_count <= capacity && audit_edge_count <= AUDIT_EDGE_CAPACITY)
++    memcpy(edges,audit_edges,audit_edge_count * sizeof(audit_edges[0]));
++  return audit_edge_count;
++}
++
++static INLINE void
++audit_record_edge(uint32_t offset, uint32_t target)
++{
++  uint32_t index;
++  if(audit_edge_count > AUDIT_EDGE_CAPACITY)
++    return;
++  for(index = 0; index < audit_edge_count; ++index)
++    if(audit_edges[index][0] == offset && audit_edges[index][1] == target)
++      return;
++  if(audit_edge_count < AUDIT_EDGE_CAPACITY)
++    {
++      audit_edges[audit_edge_count][0] = offset;
++      audit_edges[audit_edge_count][1] = target;
++    }
++  ++audit_edge_count;
++}
 +
 +__attribute__((visibility("default"))) void
 +retro_audit_region(uint32_t base, uint32_t size)
@@ -25,11 +61,17 @@ index 22ab41a..2d4d7ea 100644
 +retro_audit_reset_hits(void)
 +{
 +  memset(audit_hits,0,sizeof(audit_hits));
++  audit_edge_count = 0;
 +}
 +
-@@ -1666,0 +1691,2 @@ opera_arm_execute(void)
-+  if(CPU.USER[15] - audit_base < audit_size)
-+    audit_hits[(CPU.USER[15] - audit_base) >> 2] = 1;
+@@ -1663,0 +1725 @@ opera_arm_execute(void)
++  uint32_t audit_offset = CPU.USER[15] - audit_base;
+@@ -1666,0 +1729,2 @@ opera_arm_execute(void)
++  if(audit_offset < audit_size)
++    audit_hits[audit_offset >> 2] = 1;
+@@ -1967,0 +2032,2 @@ opera_arm_execute(void)
++      if(audit_offset < audit_size && audit_watch[audit_offset >> 2])
++        audit_record_edge(audit_offset,CPU.USER[15]);
 diff --git a/libretro.c b/libretro.c
 index cd66905..73ae47e 100644
 --- a/libretro.c

@@ -23,6 +23,20 @@ The Opera traces verified boot, the title and opening, the first room, save to s
 
 ## Resume the runtime audit
 
+Run `python3 tools/audit_function_inventory.py --output-dir build/coverage-audit/reports`
+to verify the complete expanded static map and regenerate the four function
+tables, or `--print-specs build/disc` to feed all 1,672 discovered entries
+into `3dokit.recomp`. The [expanded inventory](docs/11-expanded-function-inventory.md)
+records 1,247 `launchme`, 296 `sramtools`, 80 `LMADM`, and 49 `FORMAT`
+entries (66,090 recompiled ARM instructions, 0 unresolved static targets),
+passing all 1,263 self-test functions (16,304 vectors, 0 failures) in
+`build/recomp-build/selftest`. The totals below describe the earlier
+route-specific audits against the original map.
+
+Use `--trace-indirect` with a rebuilt Opera core to collect branch
+destinations. The [indirect transfer audit](docs/12-indirect-transfers.md)
+lists observed targets and the remaining sites.
+
 The original-disc route reached `END` in Opera. The continued route from the room 004 hallway uses the checkpoint chains below. The cumulative report covers 26,474 unique `launchme` instruction addresses and 763 of 1,112 discovered entries, with only the four AIF header instructions outside the static code map.
 
 The Opera route uses the clock key in room 002, crosses room 003, and opens the passage through the painting in room 005. From room 006 it collects the red key, map, and diary. A switch provides a return route through room 003 into room 002, where the red key opens room 007. Moving the furniture reveals the exit into room 004. The route reaches the bathroom in room 009 before the boulder arrives, unlocks the bathroom door, and continues to the kitchen in room 010. It then crosses the bridge in room 011, collects the axe, and returns to room 004. Up to that checkpoint, the route and its pit, boulder, and flood branches cover 25,813 unique `launchme` instruction addresses and 737 discovered entries.
