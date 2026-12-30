@@ -132,9 +132,13 @@ bool load_preferences(const std::string& path, HostPreferences& out) {
         } else if (k == "upscale_mode") {
             out.upscale_mode = upscale_mode_from_id(v);
         } else if (k == "vr_mode") {
-            out.vr_mode = (v == "quad") ? VrDisplayMode::CinemaQuad : VrDisplayMode::ImmersiveCurved;
+            if (v == "quad") out.vr_mode = VrDisplayMode::CinemaQuad;
+            else if (v == "curved" || v == "immersive") out.vr_mode = VrDisplayMode::ImmersiveCurved;
+            else out.vr_mode = VrDisplayMode::Stereo3D;
         } else if (k == "vr_head_look") {
             out.vr_head_look = (v != "0" && v != "false");
+        } else if (k == "dynamic_lighting") {
+            out.dynamic_lighting = (v != "0" && v != "false");
         } else if (k == "quad_layer_preferred") {
             out.quad_layer_preferred = (v != "0" && v != "false");
         }
@@ -153,10 +157,14 @@ bool save_preferences(const std::string& path, const HostPreferences& prefs) {
     const char* lang = "unset";
     if (prefs.language == Language::English) lang = "en";
     else if (prefs.language == Language::Japanese) lang = "ja";
+    const char* vrm = "stereo3d";
+    if (prefs.vr_mode == VrDisplayMode::ImmersiveCurved) vrm = "curved";
+    else if (prefs.vr_mode == VrDisplayMode::CinemaQuad) vrm = "quad";
     out << "language=" << lang << "\n";
     out << "upscale_mode=" << upscale_mode_id(prefs.upscale_mode) << "\n";
-    out << "vr_mode=" << (prefs.vr_mode == VrDisplayMode::CinemaQuad ? "quad" : "immersive") << "\n";
+    out << "vr_mode=" << vrm << "\n";
     out << "vr_head_look=" << (prefs.vr_head_look ? "1" : "0") << "\n";
+    out << "dynamic_lighting=" << (prefs.dynamic_lighting ? "1" : "0") << "\n";
     out << "quad_layer_preferred=" << (prefs.quad_layer_preferred ? "1" : "0") << "\n";
     return static_cast<bool>(out);
 }
@@ -212,8 +220,8 @@ bool LanguagePicker::update(const Input& in) {
         }
 
         // In-session Host Settings menu:
-        // 0: Language, 1: Upscaling, 2: VR Mode, 3: VR Head Look, 4: Resume Game
-        constexpr int kSettingsRows = 5;
+        // 0: Language, 1: Upscaling, 2: VR Mode, 3: VR Head Look, 4: Dynamic Lighting, 5: Resume Game
+        constexpr int kSettingsRows = 6;
         if (up_edge) {
             selected_index_ = (selected_index_ + kSettingsRows - 1) % kSettingsRows;
         } else if (down_edge) {
@@ -228,14 +236,16 @@ bool LanguagePicker::update(const Input& in) {
                 prefs_.upscale_mode = static_cast<UpscaleMode>(idx);
                 save_preferences(prefs_path_, prefs_);
             } else if (selected_index_ == 2) {
-                prefs_.vr_mode = (prefs_.vr_mode == VrDisplayMode::ImmersiveCurved)
-                                     ? VrDisplayMode::CinemaQuad
-                                     : VrDisplayMode::ImmersiveCurved;
+                int idx = (static_cast<int>(prefs_.vr_mode) + kVrDisplayModeCount + dir) % kVrDisplayModeCount;
+                prefs_.vr_mode = static_cast<VrDisplayMode>(idx);
                 save_preferences(prefs_path_, prefs_);
             } else if (selected_index_ == 3) {
                 prefs_.vr_head_look = !prefs_.vr_head_look;
                 save_preferences(prefs_path_, prefs_);
-            } else if (selected_index_ == 4 && confirm_edge) {
+            } else if (selected_index_ == 4) {
+                prefs_.dynamic_lighting = !prefs_.dynamic_lighting;
+                save_preferences(prefs_path_, prefs_);
+            } else if (selected_index_ == 5 && confirm_edge) {
                 phase_ = Phase::WaitingForRelease;
             }
         } else if (cancel_edge) {
@@ -334,8 +344,8 @@ void LanguagePicker::render_overlay(std::vector<uint8_t>& rgb, int width, int he
     }
 
     // In-session Host Settings menu.
-    int box_w = 292 * scale;
-    int box_h = 166 * scale;
+    int box_w = 296 * scale;
+    int box_h = 188 * scale;
     int bx = (width - box_w) / 2;
     int by = (height - box_h) / 2;
 
@@ -346,16 +356,21 @@ void LanguagePicker::render_overlay(std::vector<uint8_t>& rgb, int width, int he
     draw_text_rgb24(rgb, width, height, bx + 16 * scale, by + 10 * scale,
                     "HOST SETTINGS", 240, 230, 200, scale);
 
-    std::string rows[5] = {
+    const char* vr_label = "STEREO 3D VR";
+    if (prefs_.vr_mode == VrDisplayMode::ImmersiveCurved) vr_label = "CURVED CYLINDER";
+    else if (prefs_.vr_mode == VrDisplayMode::CinemaQuad) vr_label = "CINEMA QUAD";
+
+    std::string rows[6] = {
         std::string("LANG: ") + (prefs_.language == Language::Japanese ? "JAPANESE" : "ENGLISH"),
         std::string("UPSCALE: ") + upscale_mode_label(prefs_.upscale_mode),
-        std::string("VR: ") + (prefs_.vr_mode == VrDisplayMode::ImmersiveCurved ? "IMMERSIVE 3D" : "CINEMA QUAD"),
+        std::string("VR: ") + vr_label,
         std::string("HEAD LOOK: ") + (prefs_.vr_head_look ? "ON" : "OFF"),
+        std::string("DYN LIGHT: ") + (prefs_.dynamic_lighting ? "ON" : "OFF"),
         "RESUME GAME",
     };
 
-    for (int i = 0; i < 5; ++i) {
-        int ry = by + (32 + i * 22) * scale;
+    for (int i = 0; i < 6; ++i) {
+        int ry = by + (30 + i * 22) * scale;
         if (selected_index_ == i) {
             draw_rect_rgb24(rgb, width, height, bx + 10 * scale, ry - 3 * scale,
                             box_w - 20 * scale, 18 * scale, 50, 90, 150);
@@ -365,7 +380,7 @@ void LanguagePicker::render_overlay(std::vector<uint8_t>& rgb, int width, int he
                         line, 255, 255, 255, scale);
     }
 
-    draw_text_rgb24(rgb, width, height, bx + 14 * scale, by + 146 * scale,
+    draw_text_rgb24(rgb, width, height, bx + 14 * scale, by + 168 * scale,
                     "L/R CHANGE  A/ENTER SELECT  B BACK", 170, 185, 210, scale);
 }
 

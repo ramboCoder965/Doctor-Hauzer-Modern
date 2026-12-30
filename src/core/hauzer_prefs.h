@@ -16,16 +16,20 @@ enum class Language {
 };
 
 enum class VrDisplayMode {
-    ImmersiveCurved = 0,  // Full stereoscopic 6DoF curved VR dome + ambient lighting
-    CinemaQuad = 1,       // Flat seated virtual screen
+    Stereo3D = 0,         // Full dual-eye stereoscopic Vulkan 3D projection + dynamic lighting
+    ImmersiveCurved = 1,  // Hardware-timewarped curved OpenXR cylinder
+    CinemaQuad = 2,       // Flat seated virtual screen
 };
+
+constexpr int kVrDisplayModeCount = 3;
 
 struct HostPreferences {
     Language language = Language::Unset;
     UpscaleMode upscale_mode = UpscaleMode::CasSharpen2x;  // Optional image upscaling
-    VrDisplayMode vr_mode = VrDisplayMode::ImmersiveCurved;
-    bool vr_head_look = true;  // 6DoF head yaw steers in-game turning in VR
-    bool quad_layer_preferred = false;  // Default to full stereo projection VR
+    VrDisplayMode vr_mode = VrDisplayMode::Stereo3D;       // Full stereo 3D VR default
+    bool vr_head_look = true;       // 6DoF head yaw steers in-game turning in VR
+    bool dynamic_lighting = true;   // Real-time 6DoF lantern & gothic ambient lighting in VR
+    bool quad_layer_preferred = false;
 };
 
 // Platform-appropriate default paths (overridable by CLI or Android Activity).
@@ -76,6 +80,7 @@ public:
     UpscaleMode upscale_mode() const { return prefs_.upscale_mode; }
     VrDisplayMode vr_mode() const { return prefs_.vr_mode; }
     bool vr_head_look() const { return prefs_.vr_head_look; }
+    bool dynamic_lighting() const { return prefs_.dynamic_lighting; }
     const HostPreferences& prefs() const { return prefs_; }
 
     // Render the picker / host settings overlay directly onto an RGB24 framebuffer.

@@ -21,6 +21,7 @@
 #include <vulkan/vulkan.h>
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#include "vr_vulkan_stereo.h"
 #endif
 
 namespace hauzer::xr {
@@ -66,6 +67,8 @@ struct XrPresenter::Impl {
     ImmersiveCylinder cylinder{};
     HeadLookTracker head_look{};
     bool auto_recentered = false;
+    VrVulkanStereo stereo{};
+    float elapsed_sec = 0.0f;
 
     XrActionSet action_set = XR_NULL_HANDLE;
     XrAction act_move = XR_NULL_HANDLE;
@@ -292,6 +295,14 @@ struct XrPresenter::Impl {
 
         XR_LOGI("Vulkan + OpenXR session initialized (%u swapchain images, fmt=%lld)",
                 img_count, static_cast<long long>(chosen_fmt));
+
+        if (stereo.init(instance, system_id, session, vk_phys, vk_device, vk_queue_family,
+                        static_cast<VkFormat>(chosen_fmt))) {
+            XR_LOGI("Stereo 3D Vulkan projection renderer ready (%ux%u per eye)",
+                    stereo.eye_width(), stereo.eye_height());
+        } else {
+            XR_LOGE("Stereo 3D Vulkan init failed; falling back to cylinder/quad layer");
+        }
         return true;
     }
 
@@ -375,6 +386,9 @@ struct XrPresenter::Impl {
 
         XrSwapchainImageReleaseInfo rel{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         xrReleaseSwapchainImage(quad_swapchain, &rel);
+        if (stereo.ready()) {
+            stereo.upload_game_texture(staging_buf, vk_cmd_buf, vk_fence, vk_queue);
+        }
         first_frame_uploaded = true;
         return true;
     }
@@ -419,6 +433,7 @@ struct XrPresenter::Impl {
     }
 
     void destroy_vulkan() {
+        stereo.destroy();
         if (vk_device != VK_NULL_HANDLE) {
             vkDeviceWaitIdle(vk_device);
             if (staging_mapped && staging_mem != VK_NULL_HANDLE) {
@@ -720,6 +735,7 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
                     screen_.recenter(head_pos, head_yaw);
                     impl_->cylinder.recenter(head_pos, head_yaw);
                     impl_->head_look.recenter(head_yaw);
+                    impl_->stereo.rebuild_mesh(head_pos, head_yaw);
                     impl_->auto_recentered = true;
                 }
             }
@@ -728,6 +744,7 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
                 screen_.recenter(head_pos, head_yaw);
                 impl_->cylinder.recenter(head_pos, head_yaw);
                 impl_->head_look.recenter(head_yaw);
+                impl_->stereo.rebuild_mesh(head_pos, head_yaw);
             }
             prev_recenter = mapped.recenter_requested;
 
@@ -786,11 +803,25 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
             }
         }
 
+        impl_->elapsed_sec += 1.0f / 72.0f;
         std::vector<XrCompositionLayerBaseHeader*> layers;
+        XrCompositionLayerProjection proj_layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        XrCompositionLayerProjectionView proj_views[2]{};
         XrCompositionLayerCylinderKHR cyl{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         if (frame_state.shouldRender && impl_->first_frame_uploaded) {
-            if (impl_->has_cylinder_layer && picker.vr_mode() == VrDisplayMode::ImmersiveCurved) {
+            if (picker.vr_mode() == VrDisplayMode::Stereo3D && impl_->stereo.ready()) {
+                Vec3 light_origin{impl_->cylinder.pose.position.x,
+                                  impl_->cylinder.pose.position.y,
+                                  impl_->cylinder.pose.position.z};
+                if (impl_->stereo.render_stereo_frame(
+                        impl_->session, impl_->local_space, frame_state.predictedDisplayTime,
+                        light_origin, picker.dynamic_lighting(), impl_->elapsed_sec,
+                        impl_->vk_cmd_buf, impl_->vk_fence, impl_->vk_queue,
+                        proj_views, proj_layer)) {
+                    layers.push_back(reinterpret_cast<XrCompositionLayerBaseHeader*>(&proj_layer));
+                }
+            } else if (impl_->has_cylinder_layer && picker.vr_mode() == VrDisplayMode::ImmersiveCurved) {
                 cyl.layerFlags = 0;
                 cyl.space = impl_->local_space;
                 cyl.eyeVisibility = XR_EYE_VISIBILITY_BOTH;

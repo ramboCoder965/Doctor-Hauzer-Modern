@@ -1,3 +1,4 @@
+#include "vr_stereo_math.h"
 #include "xr_screen_math.h"
 
 #include <cmath>
@@ -94,6 +95,24 @@ int main() {
     CHECK(std::fabs(cyl.pose.position.x - 0.5f) < 1e-4f);
     CHECK(std::fabs(cyl.pose.position.y - 1.5f) < 1e-4f);
     CHECK(std::fabs(cyl.aspect_ratio - (4.0f / 3.0f)) < 1e-4f);
+
+    // 6. Stereoscopic Vulkan FOV projection, view inverse, and 3D gothic VR scene mesh.
+    Mat4 proj = make_vulkan_fov_projection(-0.8f, 0.8f, 0.7f, -0.7f, 0.05f, 50.0f);
+    CHECK(proj.m[0] > 0.0f);
+    CHECK(proj.m[5] < 0.0f);   // Vulkan inverted Y
+    CHECK(proj.m[11] == -1.0f);
+
+    Mat4 view = make_view_matrix({{0, 0, 0, 1}, {1.0f, 1.5f, 2.0f}});
+    CHECK(std::fabs(view.m[12] - (-1.0f)) < 1e-4f);
+    CHECK(std::fabs(view.m[13] - (-1.5f)) < 1e-4f);
+    CHECK(std::fabs(view.m[14] - (-2.0f)) < 1e-4f);
+
+    std::vector<VrVertex> verts;
+    std::vector<uint16_t> indices;
+    build_vr_scene_mesh({0.0f, 1.2f, 0.0f}, 0.0f, verts, indices);
+    CHECK(verts.size() > 60);
+    CHECK(indices.size() > 180);
+    CHECK(sizeof(VrPushConstants) == 96);
 
     std::printf("test_xr_presenter: ALL PASSED\n");
     return 0;
