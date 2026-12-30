@@ -27,32 +27,36 @@ void upscale_bilinear_2x(const std::vector<uint8_t>& src, int sw, int sh,
     const int dw = sw * 2;
     const int dh = sh * 2;
     dst.resize(static_cast<size_t>(dw) * static_cast<size_t>(dh) * 3u);
+    const size_t src_stride = static_cast<size_t>(sw) * 3u;
+    const size_t dst_stride = static_cast<size_t>(dw) * 3u;
 
     for (int y = 0; y < dh; ++y) {
-        int sy0 = y >> 1;
-        int sy1 = std::min(sy0 + 1, sh - 1);
-        int wy = (y & 1) ? 1 : 0;  // 0 => 3/4 sy0 + 1/4 sy1? Use 0.25/0.75 taps for centered 2x
-        int wy0 = wy ? 1 : 3;
-        int wy1 = 4 - wy0;
+        const int sy0 = y >> 1;
+        const int sy1 = (sy0 + 1 < sh) ? (sy0 + 1) : (sh - 1);
+        const int wy0 = (y & 1) ? 1 : 3;
+        const int wy1 = 4 - wy0;
 
-        uint8_t* out_row = dst.data() + static_cast<size_t>(y * dw) * 3u;
-        for (int x = 0; x < dw; ++x) {
-            int sx0 = x >> 1;
-            int sx1 = std::min(sx0 + 1, sw - 1);
-            int wx = (x & 1) ? 1 : 0;
-            int wx0 = wx ? 1 : 3;
-            int wx1 = 4 - wx0;
+        const uint8_t* r0 = src.data() + static_cast<size_t>(sy0) * src_stride;
+        const uint8_t* r1 = src.data() + static_cast<size_t>(sy1) * src_stride;
+        uint8_t* out = dst.data() + static_cast<size_t>(y) * dst_stride;
 
-            const uint8_t* p00 = px_at(src, sw, sh, sx0, sy0);
-            const uint8_t* p10 = px_at(src, sw, sh, sx1, sy0);
-            const uint8_t* p01 = px_at(src, sw, sh, sx0, sy1);
-            const uint8_t* p11 = px_at(src, sw, sh, sx1, sy1);
+        for (int sx0 = 0; sx0 < sw; ++sx0) {
+            const int sx1 = (sx0 + 1 < sw) ? (sx0 + 1) : (sw - 1);
+            const uint8_t* p00 = r0 + static_cast<size_t>(sx0) * 3u;
+            const uint8_t* p10 = r0 + static_cast<size_t>(sx1) * 3u;
+            const uint8_t* p01 = r1 + static_cast<size_t>(sx0) * 3u;
+            const uint8_t* p11 = r1 + static_cast<size_t>(sx1) * 3u;
 
+            // Even output pixel (wx0=3, wx1=1) and odd output pixel (wx0=1, wx1=3).
+            const int w00_e = 3 * wy0, w10_e = 1 * wy0, w01_e = 3 * wy1, w11_e = 1 * wy1;
+            const int w00_o = 1 * wy0, w10_o = 3 * wy0, w01_o = 1 * wy1, w11_o = 3 * wy1;
             for (int c = 0; c < 3; ++c) {
-                int v = (p00[c] * wx0 * wy0 + p10[c] * wx1 * wy0 +
-                         p01[c] * wx0 * wy1 + p11[c] * wx1 * wy1 + 8) >> 4;
-                out_row[x * 3 + c] = static_cast<uint8_t>(v);
+                out[c] = static_cast<uint8_t>(
+                    (p00[c] * w00_e + p10[c] * w10_e + p01[c] * w01_e + p11[c] * w11_e + 8) >> 4);
+                out[3 + c] = static_cast<uint8_t>(
+                    (p00[c] * w00_o + p10[c] * w10_o + p01[c] * w01_o + p11[c] * w11_o + 8) >> 4);
             }
+            out += 6;
         }
     }
 }
@@ -93,38 +97,78 @@ void upscale_scale2x(const std::vector<uint8_t>& src, int sw, int sh,
     }
 }
 
+struct CasTables {
+    uint16_t recip[256];
+    uint8_t gain_q8[256];
+    CasTables() {
+        recip[0] = 255 * 256;
+        for (int i = 1; i < 256; ++i) {
+            recip[i] = static_cast<uint16_t>((255 * 256) / i);
+        }
+        constexpr float kSharpness = 0.65f;
+        for (int i = 0; i < 256; ++i) {
+            float amp = std::sqrt(static_cast<float>(i) / 255.0f);
+            float w = amp * (kSharpness * 0.22f);
+            float gain = w / (1.0f - 4.0f * w);
+            int g = static_cast<int>(gain * 256.0f + 0.5f);
+            gain_q8[i] = static_cast<uint8_t>(g > 255 ? 255 : g);
+        }
+    }
+};
+
 // Contrast Adaptive Sharpening (5-tap CAS-inspired filter) over a 2x bilinear base.
 // Sharpens low-contrast details strongly while clamping against ringing on high-contrast edges.
 void upscale_cas_2x(const std::vector<uint8_t>& src, int sw, int sh,
                     std::vector<uint8_t>& dst) {
+    static const CasTables kTables;
     std::vector<uint8_t> base;
     upscale_bilinear_2x(src, sw, sh, base);
     const int dw = sw * 2;
     const int dh = sh * 2;
+    const size_t stride = static_cast<size_t>(dw) * 3u;
     dst.resize(base.size());
 
-    constexpr float kSharpness = 0.65f;  // Balanced sharpening without halo artifacts.
     for (int y = 0; y < dh; ++y) {
-        uint8_t* out = dst.data() + static_cast<size_t>(y * dw) * 3u;
+        const uint8_t* row_c = base.data() + static_cast<size_t>(y) * stride;
+        const uint8_t* row_n = base.data() + static_cast<size_t>(y > 0 ? y - 1 : 0) * stride;
+        const uint8_t* row_s = base.data() + static_cast<size_t>(y + 1 < dh ? y + 1 : dh - 1) * stride;
+        uint8_t* out = dst.data() + static_cast<size_t>(y) * stride;
+
         for (int x = 0; x < dw; ++x) {
-            const uint8_t* c = px_at(base, dw, dh, x, y);
-            const uint8_t* n = px_at(base, dw, dh, x, y - 1);
-            const uint8_t* s = px_at(base, dw, dh, x, y + 1);
-            const uint8_t* w = px_at(base, dw, dh, x - 1, y);
-            const uint8_t* e = px_at(base, dw, dh, x + 1, y);
+            const size_t oc = static_cast<size_t>(x) * 3u;
+            const size_t ow = static_cast<size_t>(x > 0 ? x - 1 : 0) * 3u;
+            const size_t oe = static_cast<size_t>(x + 1 < dw ? x + 1 : dw - 1) * 3u;
 
             for (int ch = 0; ch < 3; ++ch) {
-                int vc = c[ch];
-                int mn = std::min({vc, static_cast<int>(n[ch]), static_cast<int>(s[ch]),
-                                   static_cast<int>(w[ch]), static_cast<int>(e[ch])});
-                int mx = std::max({vc, static_cast<int>(n[ch]), static_cast<int>(s[ch]),
-                                   static_cast<int>(w[ch]), static_cast<int>(e[ch])});
-                float amp = std::sqrt(std::min(mn, 255 - mx) / static_cast<float>(std::max(mx, 1)));
-                float weight = -amp * (kSharpness * 0.22f);
-                float inv = 1.0f / (1.0f + 4.0f * weight);
-                float val = (vc + weight * (n[ch] + s[ch] + w[ch] + e[ch])) * inv;
-                int clamped = std::clamp(static_cast<int>(val + 0.5f), mn, mx);
-                out[x * 3 + ch] = clamp_u8(clamped);
+                const int vc = row_c[oc + ch];
+                const int vn = row_n[oc + ch];
+                const int vs = row_s[oc + ch];
+                const int vw = row_c[ow + ch];
+                const int ve = row_c[oe + ch];
+
+                int mn = vc;
+                if (vn < mn) mn = vn;
+                if (vs < mn) mn = vs;
+                if (vw < mn) mn = vw;
+                if (ve < mn) mn = ve;
+
+                int mx = vc;
+                if (vn > mx) mx = vn;
+                if (vs > mx) mx = vs;
+                if (vw > mx) mx = vw;
+                if (ve > mx) mx = ve;
+
+                const int headroom = (mn < (255 - mx)) ? mn : (255 - mx);
+                const int denom = (mx > 0) ? mx : 1;
+                int amp_idx = (headroom * static_cast<int>(kTables.recip[denom])) >> 8;
+                if (amp_idx > 255) amp_idx = 255;
+
+                const int gain = kTables.gain_q8[amp_idx];
+                const int lap = (vc << 2) - (vn + vs + vw + ve);
+                int val = vc + ((lap * gain + 128) >> 8);
+                if (val < mn) val = mn;
+                if (val > mx) val = mx;
+                out[oc + ch] = static_cast<uint8_t>(val);
             }
         }
     }

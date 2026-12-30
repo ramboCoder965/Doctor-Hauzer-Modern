@@ -22,6 +22,8 @@ android {
         externalNativeBuild {
             cmake {
                 arguments '-DANDROID_STL=c++_shared',
+                          '-DCMAKE_CXX_FLAGS_DEBUG=-O2 -g',
+                          '-DCMAKE_C_FLAGS_DEBUG=-O2 -g',
                           '-DHAUZER_WITH_SDL=OFF',
                           '-DHAUZER_WITH_XR=ON',
                           '-DBUILD_TESTING=OFF'

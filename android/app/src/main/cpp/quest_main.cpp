@@ -5,15 +5,47 @@
 #include <aaudio/AAudio.h>
 #include <android/log.h>
 #include <android_native_app_glue.h>
+#include <unistd.h>
 
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <string>
+#include <thread>
 
 namespace fs = std::filesystem;
 
 namespace {
 
 constexpr const char* kLogTag = "DoctorHauzerVR";
+
+// Redirect stdout/stderr into Android logcat so 3dokit diagnostics are always visible.
+void start_stdio_logcat_redirect() {
+    static bool started = false;
+    if (started) return;
+    started = true;
+
+    static int pfd[2];
+    if (pipe(pfd) != 0) return;
+    dup2(pfd[1], STDOUT_FILENO);
+    dup2(pfd[1], STDERR_FILENO);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+
+    std::thread([] {
+        char buf[512];
+        ssize_t n = 0;
+        while ((n = read(pfd[0], buf, sizeof(buf) - 1)) > 0) {
+            buf[n] = '\0';
+            __android_log_print(ANDROID_LOG_INFO, "DoctorHauzerStdio", "%s", buf);
+        }
+    }).detach();
+
+    std::atexit([] {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "Process exiting via std::exit()");
+    });
+}
 
 class QuestAudioOut {
 public:
@@ -60,6 +92,7 @@ struct QuestAppState {
     hauzer::xr::XrPresenter presenter;
     QuestAudioOut audio;
     bool resumed = false;
+    bool window_ready = false;
     bool destroy_requested = false;
 };
 
@@ -67,9 +100,14 @@ void handle_app_cmd(android_app* app, int32_t cmd) {
     auto* state = static_cast<QuestAppState*>(app->userData);
     if (!state) return;
     switch (cmd) {
+        case APP_CMD_INIT_WINDOW:
+            state->window_ready = (app->window != nullptr);
+            break;
+        case APP_CMD_TERM_WINDOW:
+            state->window_ready = false;
+            break;
         case APP_CMD_RESUME:
             state->resumed = true;
-            state->session.resume();
             break;
         case APP_CMD_PAUSE:
             state->resumed = false;
@@ -77,7 +115,6 @@ void handle_app_cmd(android_app* app, int32_t cmd) {
             break;
         case APP_CMD_DESTROY:
             state->destroy_requested = true;
-            state->session.stop();
             break;
         default:
             break;
@@ -87,9 +124,25 @@ void handle_app_cmd(android_app* app, int32_t cmd) {
 }  // namespace
 
 void android_main(android_app* app) {
-    QuestAppState state;
-    app->userData = &state;
+    start_stdio_logcat_redirect();
+
+    // Heap-allocate app state to keep android_main's pthread stack small.
+    auto state = std::make_unique<QuestAppState>();
+    app->userData = state.get();
     app->onAppCmd = handle_app_cmd;
+
+    // Pump NativeActivity events until the activity has resumed or been destroyed,
+    // avoiding ActivityTaskManager resume/pause timeouts before OpenXR init.
+    while (!state->resumed && !state->destroy_requested && app->destroyRequested == 0) {
+        int events = 0;
+        android_poll_source* source = nullptr;
+        if (ALooper_pollOnce(10, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
+            if (source) source->process(app, source);
+        }
+    }
+    if (state->destroy_requested || app->destroyRequested != 0) {
+        return;
+    }
 
     std::string internal_dir = app->activity->internalDataPath
                                    ? app->activity->internalDataPath
@@ -98,7 +151,6 @@ void android_main(android_app* app) {
                                    ? app->activity->externalDataPath
                                    : internal_dir;
 
-    // Separate imported disc files from per-user saves and host preferences.
     fs::path disc_dir = fs::path(external_dir) / "disc";
     fs::path saves_dir = fs::path(internal_dir) / "saves";
     fs::path prefs_dir = fs::path(internal_dir) / "prefs";
@@ -106,9 +158,9 @@ void android_main(android_app* app) {
     fs::create_directories(saves_dir, ec);
     fs::create_directories(prefs_dir, ec);
 
-    if (state.audio.open()) {
-        state.session.set_audio_callback([&state](const int16_t* lr, size_t frames) {
-            state.audio.write(lr, frames);
+    if (state->audio.open()) {
+        state->session.set_audio_callback([s = state.get()](const int16_t* lr, size_t frames) {
+            s->audio.write(lr, frames);
         });
     }
 
@@ -137,24 +189,24 @@ void android_main(android_app* app) {
     xr_cfg.android_vm = app->activity->vm;
     xr_cfg.android_activity = app->activity->clazz;
 
-    if (state.presenter.init(xr_cfg)) {
-        state.presenter.run(state.session, session_cfg, [app, &state]() -> bool {
+    if (state->presenter.init(xr_cfg)) {
+        state->presenter.run(state->session, session_cfg, [app, s = state.get()]() -> bool {
             int events = 0;
             android_poll_source* source = nullptr;
             while (ALooper_pollOnce(0, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
                 if (source) source->process(app, source);
                 if (app->destroyRequested != 0) {
-                    state.destroy_requested = true;
+                    s->destroy_requested = true;
                     return false;
                 }
             }
-            return !state.destroy_requested;
+            return !s->destroy_requested;
         });
-        state.presenter.shutdown();
+        state->presenter.shutdown();
     } else {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag,
                             "OpenXR presenter initialization failed");
     }
-    state.session.stop();
-    state.audio.close();
+    state->session.stop();
+    state->audio.close();
 }
