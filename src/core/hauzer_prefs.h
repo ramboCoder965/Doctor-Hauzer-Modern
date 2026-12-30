@@ -68,12 +68,15 @@ public:
     // Returns true if the first-launch picker was activated (no saved preference yet).
     bool init_from_prefs();
     void open_in_settings();
+    void open_in_settings(const Input& current_held);
+    void close_settings();
 
     // Advance one host frame. Returns true if the picker consumed input (do NOT forward to game).
     bool update(const Input& in);
 
     Phase phase() const { return phase_; }
     bool active() const { return phase_ != Phase::Hidden; }
+    bool in_settings() const { return in_settings_; }
     bool input_ready_for_game() const { return phase_ == Phase::Hidden; }
     int highlighted_index() const { return selected_index_; }
     Language confirmed_language() const { return prefs_.language; }

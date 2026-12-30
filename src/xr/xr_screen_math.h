@@ -52,8 +52,18 @@ struct VirtualScreen {
     }
 
     static float extract_yaw(const Quat& q) {
-        float siny_cosp = 2.0f * (q.w * q.y + q.x * q.z);
-        float cosy_cosp = 1.0f - 2.0f * (q.y * q.y + q.z * q.z);
+        if (!std::isfinite(q.x) || !std::isfinite(q.y) ||
+            !std::isfinite(q.z) || !std::isfinite(q.w)) {
+            return 0.0f;
+        }
+        float n2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+        if (n2 < 1e-8f) return 0.0f;
+        float inv_n = 1.0f / std::sqrt(n2);
+        float x = q.x * inv_n, y = q.y * inv_n, z = q.z * inv_n, w = q.w * inv_n;
+        // OpenXR right-handed Y-up: forward (0,0,-1) rotated by q has
+        // -fx = 2*(w*y + x*z) = sin(yaw)*cos(pitch), -fz = 1 - 2*(x*x + y*y) = cos(yaw)*cos(pitch).
+        float siny_cosp = 2.0f * (w * y + x * z);
+        float cosy_cosp = 1.0f - 2.0f * (x * x + y * y);
         return std::atan2(siny_cosp, cosy_cosp);
     }
 };
@@ -149,12 +159,14 @@ inline MappedXrInput map_xr_controllers(const XrControllerState& st, float deadz
 class HeadLookTracker {
 public:
     void recenter(float current_yaw_rad) {
+        if (!std::isfinite(current_yaw_rad)) return;
         ref_yaw_ = current_yaw_rad;
         initialized_ = true;
     }
 
     // Returns PAD_LEFT or PAD_RIGHT when head yaw exceeds deadzone_rad (~12 deg).
     uint32_t update(float current_yaw_rad, bool enabled, float deadzone_rad = 0.21f) {
+        if (!std::isfinite(current_yaw_rad)) return 0;
         if (!initialized_) {
             recenter(current_yaw_rad);
             return 0;

@@ -22,10 +22,11 @@ bool capture_guest_3d_scene(GuestScene3D& out) {
     out.polys.clear();
 
     // Guard against synthetic OPTEST or non-launchme modules (whose BSS is much smaller).
-    if (kPolyArrayAddr + kPolyStride >= ARM_MEM_SIZE) return false;
+    if (kPolyCountAddr + 4u > ARM_MEM_SIZE) return false;
 
     uint32_t count = pf_r32(kPolyCountAddr);
-    if (count == 0 || count > kMaxCapturedPolys) return false;
+    if (count < 4u || count > kMaxCapturedPolys) return false;
+    if (kPolyArrayAddr + count * kPolyStride > ARM_MEM_SIZE) return false;
 
     out.polys.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {

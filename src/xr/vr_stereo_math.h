@@ -37,6 +37,14 @@ inline Mat4 mat4_mul(const Mat4& a, const Mat4& b) {
 inline Mat4 make_vulkan_fov_projection(float angle_left, float angle_right,
                                        float angle_up, float angle_down,
                                        float near_z = 0.05f, float far_z = 50.0f) {
+    if (!std::isfinite(angle_left) || !std::isfinite(angle_right) ||
+        !std::isfinite(angle_up) || !std::isfinite(angle_down) ||
+        !std::isfinite(near_z) || !std::isfinite(far_z) ||
+        near_z <= 1e-4f || far_z <= near_z + 1e-4f) {
+        angle_left = -0.8f; angle_right = 0.8f;
+        angle_up = 0.7f; angle_down = -0.7f;
+        near_z = 0.05f; far_z = 50.0f;
+    }
     const float tan_l = std::tan(angle_left);
     const float tan_r = std::tan(angle_right);
     const float tan_u = std::tan(angle_up);
@@ -44,6 +52,9 @@ inline Mat4 make_vulkan_fov_projection(float angle_left, float angle_right,
 
     const float tan_w = tan_r - tan_l;
     const float tan_h = tan_d - tan_u;  // Inverted Y for Vulkan NDC
+    if (std::fabs(tan_w) < 1e-5f || std::fabs(tan_h) < 1e-5f) {
+        return make_vulkan_fov_projection(-0.8f, 0.8f, 0.7f, -0.7f, 0.05f, 50.0f);
+    }
 
     Mat4 p{};
     for (float& v : p.m) v = 0.0f;
@@ -59,10 +70,17 @@ inline Mat4 make_vulkan_fov_projection(float angle_left, float angle_right,
 
 // Rigid-body inverse of an OpenXR Pose (eye world pose -> view matrix).
 inline Mat4 make_view_matrix(const Pose& pose) {
-    const float x = pose.orientation.x;
-    const float y = pose.orientation.y;
-    const float z = pose.orientation.z;
-    const float w = pose.orientation.w;
+    float x = pose.orientation.x;
+    float y = pose.orientation.y;
+    float z = pose.orientation.z;
+    float w = pose.orientation.w;
+    float n2 = x * x + y * y + z * z + w * w;
+    if (!std::isfinite(n2) || n2 < 1e-8f) {
+        x = 0.0f; y = 0.0f; z = 0.0f; w = 1.0f;
+    } else {
+        float inv_n = 1.0f / std::sqrt(n2);
+        x *= inv_n; y *= inv_n; z *= inv_n; w *= inv_n;
+    }
 
     const float xx = x * x, yy = y * y, zz = z * z;
     const float xy = x * y, xz = x * z, yz = y * z;
@@ -79,9 +97,9 @@ inline Mat4 make_view_matrix(const Pose& pose) {
     float r21 = 2.0f * (yz + wx);
     float r22 = 1.0f - 2.0f * (xx + yy);
 
-    const float px = pose.position.x;
-    const float py = pose.position.y;
-    const float pz = pose.position.z;
+    const float px = std::isfinite(pose.position.x) ? pose.position.x : 0.0f;
+    const float py = std::isfinite(pose.position.y) ? pose.position.y : 0.0f;
+    const float pz = std::isfinite(pose.position.z) ? pose.position.z : 0.0f;
 
     Mat4 v{};
     // Column 0 (row 0 of R^T = col 0 of R)
@@ -254,10 +272,15 @@ inline void build_live_3d_room_mesh(const GuestScene3D& scene,
     constexpr float kFocalPx = 220.0f;
     constexpr float kDepthScale = 0.0045f;
     constexpr size_t kMaxVerts = 8000;
+    constexpr size_t kMaxIndices = 16000;
 
     for (const auto& poly : scene.polys) {
         if (poly.n_verts < 3 || poly.n_verts > 4) continue;
-        if (verts.size() + poly.n_verts > kMaxVerts) break;
+        const size_t needed_indices = (poly.n_verts == 4) ? 6u : 3u;
+        if (verts.size() + poly.n_verts > kMaxVerts ||
+            indices.size() + needed_indices > kMaxIndices) {
+            break;
+        }
 
         float lpos[4][3]{};
         float uvs[4][2]{};

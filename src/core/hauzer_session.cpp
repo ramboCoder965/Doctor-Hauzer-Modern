@@ -271,6 +271,9 @@ void HostSession::worker_main(SessionConfig cfg) {
 
 bool HostSession::start(const SessionConfig& cfg) {
     if (running_.load(std::memory_order_acquire)) return false;
+    if (worker_.joinable()) {
+        worker_.join();
+    }
     stop_requested_.store(false, std::memory_order_release);
     paused_.store(false, std::memory_order_release);
     exit_code_.store(0, std::memory_order_release);

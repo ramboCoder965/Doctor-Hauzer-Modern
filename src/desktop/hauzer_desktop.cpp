@@ -179,6 +179,9 @@ int main(int argc, char** argv) {
 
     bool quit = false;
     bool prev_f2 = false;
+    bool prev_picker_active = picker.active();
+    UpscaleMode last_upscale = picker.upscale_mode();
+    bool last_moody = picker.moody_lighting();
     int presented_frames = 0;
 
     while (!quit) {
@@ -199,24 +202,29 @@ int main(int argc, char** argv) {
         bool gamepad_l3_r3 = pad &&
             SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_STICK) &&
             SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        uint32_t raw_bits = keyboard_pad() | gamepad_pad(pad);
+
+        LanguagePicker::Input picker_in;
+        picker_in.up = (raw_bits & PAD_UP) != 0;
+        picker_in.down = (raw_bits & PAD_DOWN) != 0;
+        picker_in.left = (raw_bits & PAD_LEFT) != 0;
+        picker_in.right = (raw_bits & PAD_RIGHT) != 0;
+        picker_in.confirm = (raw_bits & (PAD_A | PAD_P)) != 0;
+        picker_in.cancel = (raw_bits & (PAD_B | PAD_X)) != 0;
+
         bool menu_chord = keys[SDL_SCANCODE_F2] || gamepad_l3_r3;
-        if (menu_chord && !prev_f2 && !picker.active()) {
-            picker.open_in_settings();
-            if (session_started) session.pause();
+        if (menu_chord && !prev_f2) {
+            if (!picker.active()) {
+                picker.open_in_settings(picker_in);
+                if (session_started) session.pause();
+            } else if (picker.in_settings()) {
+                picker.close_settings();
+            }
         }
         prev_f2 = menu_chord;
 
-        uint32_t raw_bits = keyboard_pad() | gamepad_pad(pad);
-
         if (picker.active()) {
-            LanguagePicker::Input in;
-            in.up = (raw_bits & PAD_UP) != 0;
-            in.down = (raw_bits & PAD_DOWN) != 0;
-            in.left = (raw_bits & PAD_LEFT) != 0;
-            in.right = (raw_bits & PAD_RIGHT) != 0;
-            in.confirm = (raw_bits & (PAD_A | PAD_P)) != 0;
-            in.cancel = (raw_bits & (PAD_B | PAD_X)) != 0;
-            picker.update(in);
+            picker.update(picker_in);
 
             if (session_started) session.set_pad_bits(0);
 
@@ -235,7 +243,13 @@ int main(int argc, char** argv) {
             }
         }
 
-        bool dirty = false;
+        bool dirty = (picker.active() != prev_picker_active) ||
+                     (picker.upscale_mode() != last_upscale) ||
+                     (picker.moody_lighting() != last_moody);
+        prev_picker_active = picker.active();
+        last_upscale = picker.upscale_mode();
+        last_moody = picker.moody_lighting();
+
         if (session_started && session.poll_frame(guest_rgb, guest_w, guest_h, shown_seq)) {
             dirty = true;
         }
@@ -246,31 +260,37 @@ int main(int argc, char** argv) {
         if (dirty || !tex) {
             int out_w = guest_w, out_h = guest_h;
             upscale_rgb24(guest_rgb, guest_w, guest_h, picker.upscale_mode(), display_rgb, out_w, out_h);
-            if (picker.moody_lighting() && !picker.active()) {
-                apply_moody_lighting_rgb24(display_rgb, out_w, out_h,
-                                           static_cast<float>(SDL_GetTicks()) * 0.001f);
+            if (out_w > 0 && out_h > 0 && !display_rgb.empty()) {
+                if (picker.moody_lighting() && !picker.active()) {
+                    apply_moody_lighting_rgb24(display_rgb, out_w, out_h,
+                                               static_cast<float>(SDL_GetTicks()) * 0.001f);
+                }
+                if (picker.active()) {
+                    picker.render_overlay(display_rgb, out_w, out_h);
+                }
+                if (out_w != tex_w || out_h != tex_h || !tex) {
+                    if (tex) SDL_DestroyTexture(tex);
+                    tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING,
+                                            out_w, out_h);
+                    if (tex) {
+                        SDL_SetTextureScaleMode(tex, picker.upscale_mode() == UpscaleMode::Off
+                                                         ? SDL_SCALEMODE_NEAREST
+                                                         : SDL_SCALEMODE_LINEAR);
+                        SDL_SetRenderLogicalPresentation(ren, out_w, out_h,
+                                                         SDL_LOGICAL_PRESENTATION_LETTERBOX);
+                        tex_w = out_w;
+                        tex_h = out_h;
+                    }
+                }
+                if (tex) {
+                    SDL_UpdateTexture(tex, nullptr, display_rgb.data(), out_w * 3);
+                    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+                    SDL_RenderClear(ren);
+                    SDL_RenderTexture(ren, tex, nullptr, nullptr);
+                    SDL_RenderPresent(ren);
+                    ++presented_frames;
+                }
             }
-            if (picker.active()) {
-                picker.render_overlay(display_rgb, out_w, out_h);
-            }
-            if (out_w != tex_w || out_h != tex_h || !tex) {
-                if (tex) SDL_DestroyTexture(tex);
-                tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING,
-                                        out_w, out_h);
-                SDL_SetTextureScaleMode(tex, picker.upscale_mode() == UpscaleMode::Off
-                                                 ? SDL_SCALEMODE_NEAREST
-                                                 : SDL_SCALEMODE_LINEAR);
-                SDL_SetRenderLogicalPresentation(ren, out_w, out_h,
-                                                 SDL_LOGICAL_PRESENTATION_LETTERBOX);
-                tex_w = out_w;
-                tex_h = out_h;
-            }
-            SDL_UpdateTexture(tex, nullptr, display_rgb.data(), out_w * 3);
-            SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-            SDL_RenderClear(ren);
-            SDL_RenderTexture(ren, tex, nullptr, nullptr);
-            SDL_RenderPresent(ren);
-            ++presented_frames;
         }
 
         if (smoke_frames > 0 && presented_frames >= smoke_frames) {

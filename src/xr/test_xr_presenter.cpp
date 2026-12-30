@@ -134,6 +134,36 @@ int main() {
     CHECK(verts[0].pos[2] < -1.0f);  // Placed at true 3D depth in front of viewer
     CHECK(verts[0].normal[2] > 0.5f);  // Normal faces toward viewer for dynamic lantern lighting
 
+    // 8. Edge cases: combined yaw+pitch quaternion extraction, zero/NaN poses & FOVs, huge 3D meshes.
+    const float yaw45 = 0.78539816339f;   // +45 deg
+    const float pitch60 = 1.0471975512f;  // +60 deg
+    const float cy = std::cos(yaw45 * 0.5f), sy = std::sin(yaw45 * 0.5f);
+    const float cp = std::cos(pitch60 * 0.5f), sp = std::sin(pitch60 * 0.5f);
+    // q = q_yaw * q_pitch
+    Quat q_yp{cy * sp, sy * cp, -sy * sp, cy * cp};
+    CHECK(std::fabs(VirtualScreen::extract_yaw(q_yp) - yaw45) < 1e-4f);
+    CHECK(VirtualScreen::extract_yaw({0.0f, 0.0f, 0.0f, 0.0f}) == 0.0f);
+    CHECK(VirtualScreen::extract_yaw({NAN, 0.0f, 0.0f, 1.0f}) == 0.0f);
+
+    // HeadLookTracker wraparound across +/-pi and NaN safety.
+    HeadLookTracker hl_wrap;
+    hl_wrap.recenter(3.05f);
+    CHECK(hl_wrap.update(-3.00f, true) == PAD_LEFT);   // +0.233 rad across +pi wrap
+    CHECK(hl_wrap.update(NAN, true) == 0);
+
+    // Degenerate FOV and invalid quaternion must produce finite matrices.
+    Mat4 bad_proj = make_vulkan_fov_projection(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    for (float v : bad_proj.m) CHECK(std::isfinite(v));
+    Mat4 bad_view = make_view_matrix({{0.0f, 0.0f, 0.0f, 0.0f}, {NAN, 1.0f, 2.0f}});
+    for (float v : bad_view.m) CHECK(std::isfinite(v));
+
+    // Huge 3D room scene must safely cap below GPU vertex/index buffer limits.
+    GuestScene3D huge_scene;
+    huge_scene.polys.assign(3000, wall);
+    build_live_3d_room_mesh(huge_scene, {0.0f, 1.2f, 0.0f}, 0.0f, verts, indices);
+    CHECK(verts.size() <= 8000);
+    CHECK(indices.size() <= 16000);
+
     std::printf("test_xr_presenter: ALL PASSED\n");
     return 0;
 }

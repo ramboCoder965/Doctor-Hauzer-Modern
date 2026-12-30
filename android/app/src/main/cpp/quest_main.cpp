@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -52,6 +53,28 @@ public:
     ~QuestAudioOut() { close(); }
 
     bool open() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return open_locked();
+    }
+
+    void write(const int16_t* lr, size_t frames) {
+        if (!lr || frames == 0) return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!stream_) return;
+        aaudio_result_t r = AAudioStream_write(stream_, lr, static_cast<int32_t>(frames), 0);
+        if (r == AAUDIO_ERROR_DISCONNECTED) {
+            close_locked();
+            open_locked();
+        }
+    }
+
+    void close() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        close_locked();
+    }
+
+private:
+    bool open_locked() {
         AAudioStreamBuilder* builder = nullptr;
         if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || !builder) return false;
         AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
@@ -70,12 +93,7 @@ public:
         return true;
     }
 
-    void write(const int16_t* lr, size_t frames) {
-        if (!stream_ || !lr || frames == 0) return;
-        AAudioStream_write(stream_, lr, static_cast<int32_t>(frames), 0);
-    }
-
-    void close() {
+    void close_locked() {
         if (stream_) {
             AAudioStream_requestStop(stream_);
             AAudioStream_close(stream_);
@@ -83,7 +101,7 @@ public:
         }
     }
 
-private:
+    std::mutex mutex_;
     AAudioStream* stream_ = nullptr;
 };
 

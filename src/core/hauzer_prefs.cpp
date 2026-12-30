@@ -152,21 +152,42 @@ bool save_preferences(const std::string& path, const HostPreferences& prefs) {
         std::error_code ec;
         fs::create_directories(p.parent_path(), ec);
     }
-    std::ofstream out(path, std::ios::trunc);
-    if (!out) return false;
     const char* lang = "unset";
     if (prefs.language == Language::English) lang = "en";
     else if (prefs.language == Language::Japanese) lang = "ja";
     const char* vrm = "stereo3d";
     if (prefs.vr_mode == VrDisplayMode::ImmersiveCurved) vrm = "curved";
     else if (prefs.vr_mode == VrDisplayMode::CinemaQuad) vrm = "quad";
-    out << "language=" << lang << "\n";
-    out << "upscale_mode=" << upscale_mode_id(prefs.upscale_mode) << "\n";
-    out << "vr_mode=" << vrm << "\n";
-    out << "vr_head_look=" << (prefs.vr_head_look ? "1" : "0") << "\n";
-    out << "moody_lighting=" << (prefs.moody_lighting ? "1" : "0") << "\n";
-    out << "quad_layer_preferred=" << (prefs.quad_layer_preferred ? "1" : "0") << "\n";
-    return static_cast<bool>(out);
+
+    std::string tmp_path = path + ".tmp";
+    {
+        std::ofstream out(tmp_path, std::ios::trunc);
+        if (!out) return false;
+        out << "language=" << lang << "\n";
+        out << "upscale_mode=" << upscale_mode_id(prefs.upscale_mode) << "\n";
+        out << "vr_mode=" << vrm << "\n";
+        out << "vr_head_look=" << (prefs.vr_head_look ? "1" : "0") << "\n";
+        out << "moody_lighting=" << (prefs.moody_lighting ? "1" : "0") << "\n";
+        out << "quad_layer_preferred=" << (prefs.quad_layer_preferred ? "1" : "0") << "\n";
+        out.flush();
+        if (!out) return false;
+    }
+    std::error_code ec;
+    fs::rename(tmp_path, path, ec);
+    if (ec) {
+        // Fallback for filesystems where rename over existing fails.
+        std::ofstream out(path, std::ios::trunc);
+        if (!out) return false;
+        out << "language=" << lang << "\n";
+        out << "upscale_mode=" << upscale_mode_id(prefs.upscale_mode) << "\n";
+        out << "vr_mode=" << vrm << "\n";
+        out << "vr_head_look=" << (prefs.vr_head_look ? "1" : "0") << "\n";
+        out << "moody_lighting=" << (prefs.moody_lighting ? "1" : "0") << "\n";
+        out << "quad_layer_preferred=" << (prefs.quad_layer_preferred ? "1" : "0") << "\n";
+        fs::remove(tmp_path, ec);
+        return static_cast<bool>(out);
+    }
+    return true;
 }
 
 LanguagePicker::LanguagePicker(const std::string& prefs_path) : prefs_path_(prefs_path) {}
@@ -185,9 +206,25 @@ bool LanguagePicker::init_from_prefs() {
 }
 
 void LanguagePicker::open_in_settings() {
+    open_in_settings(Input{});
+}
+
+void LanguagePicker::open_in_settings(const Input& current_held) {
     selected_index_ = 0;
     in_settings_ = true;
     phase_ = Phase::Selecting;
+    prev_up_ = current_held.up;
+    prev_down_ = current_held.down;
+    prev_left_ = current_held.left;
+    prev_right_ = current_held.right;
+    prev_confirm_ = current_held.confirm;
+    prev_cancel_ = current_held.cancel;
+}
+
+void LanguagePicker::close_settings() {
+    if (phase_ == Phase::Selecting && in_settings_) {
+        phase_ = Phase::WaitingForRelease;
+    }
 }
 
 bool LanguagePicker::update(const Input& in) {
@@ -265,6 +302,7 @@ bool LanguagePicker::update(const Input& in) {
 void draw_rect_rgb24(std::vector<uint8_t>& rgb, int width, int height,
                      int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
     if (width <= 0 || height <= 0) return;
+    if (rgb.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 3u) return;
     int x0 = std::max(0, x);
     int y0 = std::max(0, y);
     int x1 = std::min(width, x + w);

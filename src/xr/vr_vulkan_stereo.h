@@ -459,6 +459,9 @@ public:
             return false;
         }
 
+        const bool orient_valid = (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) != 0;
+        const bool pos_valid = (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) != 0;
+
         for (int e = 0; e < 2; ++e) {
             uint32_t img_idx = 0;
             XrSwapchainImageAcquireInfo acq{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -477,6 +480,12 @@ public:
                 return false;
             }
 
+            if (!orient_valid) {
+                xr_views[e].pose.orientation = {0.0f, 0.0f, 0.0f, 1.0f};
+            }
+            if (!pos_valid) {
+                xr_views[e].pose.position = {e == 0 ? -0.032f : 0.032f, 0.0f, 0.0f};
+            }
             Pose eye_pose{
                 {xr_views[e].pose.orientation.x, xr_views[e].pose.orientation.y,
                  xr_views[e].pose.orientation.z, xr_views[e].pose.orientation.w},
@@ -665,7 +674,7 @@ private:
         mai.allocationSize = mr.size;
         mai.memoryTypeIndex = idx;
         if (vkAllocateMemory(device_, &mai, nullptr, &mem) != VK_SUCCESS) return false;
-        vkBindImageMemory(device_, img, mem, 0);
+        if (vkBindImageMemory(device_, img, mem, 0) != VK_SUCCESS) return false;
         return true;
     }
 
@@ -694,8 +703,8 @@ private:
         mai.allocationSize = mr.size;
         mai.memoryTypeIndex = idx;
         if (vkAllocateMemory(device_, &mai, nullptr, &mem) != VK_SUCCESS) return false;
-        vkBindBufferMemory(device_, buf, mem, 0);
-        vkMapMemory(device_, mem, 0, sz, 0, mapped);
+        if (vkBindBufferMemory(device_, buf, mem, 0) != VK_SUCCESS) return false;
+        if (vkMapMemory(device_, mem, 0, sz, 0, mapped) != VK_SUCCESS) return false;
         return true;
     }
 

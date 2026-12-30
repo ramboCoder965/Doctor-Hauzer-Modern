@@ -87,7 +87,7 @@ struct XrPresenter::Impl {
     XrAction act_r3 = XR_NULL_HANDLE;
     XrSessionState session_state = XR_SESSION_STATE_UNKNOWN;
     bool session_running = false;
-    bool first_frame_uploaded = false;
+    bool quad_uploaded = false;
 
     VkInstance vk_instance = VK_NULL_HANDLE;
     VkPhysicalDevice vk_phys = VK_NULL_HANDLE;
@@ -127,8 +127,11 @@ struct XrPresenter::Impl {
 
         uint32_t inst_ext_len = 0;
         pfnInstExt(instance, system_id, 0, &inst_ext_len, nullptr);
-        std::string inst_ext_str(inst_ext_len, '\0');
-        pfnInstExt(instance, system_id, inst_ext_len, &inst_ext_len, inst_ext_str.data());
+        std::string inst_ext_str;
+        if (inst_ext_len > 0) {
+            inst_ext_str.resize(inst_ext_len, '\0');
+            pfnInstExt(instance, system_id, inst_ext_len, &inst_ext_len, inst_ext_str.data());
+        }
         auto inst_exts = split_ws(inst_ext_str);
         std::vector<const char*> inst_ext_ptrs;
         for (const auto& e : inst_exts) inst_ext_ptrs.push_back(e.c_str());
@@ -172,8 +175,11 @@ struct XrPresenter::Impl {
 
         uint32_t dev_ext_len = 0;
         pfnDevExt(instance, system_id, 0, &dev_ext_len, nullptr);
-        std::string dev_ext_str(dev_ext_len, '\0');
-        pfnDevExt(instance, system_id, dev_ext_len, &dev_ext_len, dev_ext_str.data());
+        std::string dev_ext_str;
+        if (dev_ext_len > 0) {
+            dev_ext_str.resize(dev_ext_len, '\0');
+            pfnDevExt(instance, system_id, dev_ext_len, &dev_ext_len, dev_ext_str.data());
+        }
         auto dev_exts = split_ws(dev_ext_str);
         std::vector<const char*> dev_ext_ptrs;
         for (const auto& e : dev_exts) dev_ext_ptrs.push_back(e.c_str());
@@ -228,8 +234,8 @@ struct XrPresenter::Impl {
         mai.allocationSize = mr.size;
         mai.memoryTypeIndex = mem_idx;
         if (vkAllocateMemory(vk_device, &mai, nullptr, &staging_mem) != VK_SUCCESS) return false;
-        vkBindBufferMemory(vk_device, staging_buf, staging_mem, 0);
-        vkMapMemory(vk_device, staging_mem, 0, buf_size, 0, &staging_mapped);
+        if (vkBindBufferMemory(vk_device, staging_buf, staging_mem, 0) != VK_SUCCESS) return false;
+        if (vkMapMemory(vk_device, staging_mem, 0, buf_size, 0, &staging_mapped) != VK_SUCCESS) return false;
 
         XrGraphicsBindingVulkanKHR binding{XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR};
         binding.instance = vk_instance;
@@ -265,7 +271,9 @@ struct XrPresenter::Impl {
         uint32_t fmt_count = 0;
         xrEnumerateSwapchainFormats(session, 0, &fmt_count, nullptr);
         std::vector<int64_t> fmts(fmt_count);
-        xrEnumerateSwapchainFormats(session, fmt_count, &fmt_count, fmts.data());
+        if (fmt_count > 0) {
+            xrEnumerateSwapchainFormats(session, fmt_count, &fmt_count, fmts.data());
+        }
         int64_t chosen_fmt = VK_FORMAT_R8G8B8A8_SRGB;
         bool found_srgb = false, found_unorm = false;
         for (int64_t f : fmts) {
@@ -334,11 +342,7 @@ struct XrPresenter::Impl {
         // In Stereo3D mode, upload ONLY to the internal Vulkan game texture — never
         // acquire/release quad_swapchain while it is not being submitted in xrEndFrame!
         if (stereo_mode && stereo.ready()) {
-            if (stereo.upload_game_texture(staging_buf, vk_cmd_buf, vk_fence, vk_queue)) {
-                first_frame_uploaded = true;
-                return true;
-            }
-            return false;
+            return stereo.upload_game_texture(staging_buf, vk_cmd_buf, vk_fence, vk_queue);
         }
 
         if (quad_swapchain == XR_NULL_HANDLE) return false;
@@ -410,7 +414,7 @@ struct XrPresenter::Impl {
 
         XrSwapchainImageReleaseInfo rel{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         xrReleaseSwapchainImage(quad_swapchain, &rel);
-        first_frame_uploaded = true;
+        quad_uploaded = true;
         return true;
     }
 
@@ -696,13 +700,18 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
     bool quit = false;
     bool prev_recenter = false;
     bool prev_host_menu = false;
+    bool prev_picker_active = picker.active();
     VrDisplayMode last_vr_mode = picker.vr_mode();
+    UpscaleMode last_upscale_mode = picker.upscale_mode();
+    bool last_moody_lighting = picker.moody_lighting();
     uint64_t shown_seq = 0;
     uint64_t scene_3d_seq = 0;
-    uint64_t overlay_seq = 0;
+    uint64_t upload_gen = 0;
     uint64_t rendered_frames = 0;
     GuestScene3D live_scene_3d{};
     bool showing_live_3d = false;
+    Vec3 latest_head_pos{};
+    bool latest_head_valid = false;
     std::vector<VrVertex> dynamic_verts;
     std::vector<uint16_t> dynamic_indices;
     std::vector<uint8_t> guest_rgb(320 * 240 * 3, 0);
@@ -779,10 +788,11 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
             continue;
         }
 
+        bool recentered_this_frame = false;
         if (impl_->session_state == XR_SESSION_STATE_FOCUSED) {
             MappedXrInput mapped = map_xr_controllers(impl_->poll_actions());
 
-            // Track 6DoF head pose for recentering and optional head-look steering.
+            // Track 6DoF head pose for recentering, dynamic lantern position, and head-look steering.
             XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
             bool head_valid = XR_SUCCEEDED(xrLocateSpace(impl_->view_space, impl_->local_space,
                                                          frame_state.predictedDisplayTime, &loc)) &&
@@ -792,6 +802,8 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
             Vec3 head_pos{};
             if (head_valid) {
                 head_pos = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
+                latest_head_pos = head_pos;
+                latest_head_valid = true;
                 Quat head_q{loc.pose.orientation.x, loc.pose.orientation.y,
                             loc.pose.orientation.z, loc.pose.orientation.w};
                 head_yaw = VirtualScreen::extract_yaw(head_q);
@@ -801,6 +813,7 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
                     impl_->head_look.recenter(head_yaw);
                     impl_->stereo.rebuild_mesh(head_pos, head_yaw);
                     impl_->auto_recentered = true;
+                    recentered_this_frame = true;
                 }
             }
 
@@ -809,24 +822,30 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
                 impl_->cylinder.recenter(head_pos, head_yaw);
                 impl_->head_look.recenter(head_yaw);
                 impl_->stereo.rebuild_mesh(head_pos, head_yaw);
+                recentered_this_frame = true;
             }
             prev_recenter = mapped.recenter_requested;
 
-            if (mapped.host_menu_requested && !prev_host_menu && !picker.active()) {
-                picker.open_in_settings();
-                if (guest_started) session.pause();
+            LanguagePicker::Input picker_in;
+            picker_in.up = (mapped.pad_bits & PAD_UP) != 0;
+            picker_in.down = (mapped.pad_bits & PAD_DOWN) != 0;
+            picker_in.left = (mapped.pad_bits & PAD_LEFT) != 0;
+            picker_in.right = (mapped.pad_bits & PAD_RIGHT) != 0;
+            picker_in.confirm = (mapped.pad_bits & (PAD_A | PAD_P)) != 0;
+            picker_in.cancel = (mapped.pad_bits & (PAD_B | PAD_X)) != 0;
+
+            if (mapped.host_menu_requested && !prev_host_menu) {
+                if (!picker.active()) {
+                    picker.open_in_settings(picker_in);
+                    if (guest_started) session.pause();
+                } else if (picker.in_settings()) {
+                    picker.close_settings();
+                }
             }
             prev_host_menu = mapped.host_menu_requested;
 
             if (picker.active()) {
-                LanguagePicker::Input in;
-                in.up = (mapped.pad_bits & PAD_UP) != 0;
-                in.down = (mapped.pad_bits & PAD_DOWN) != 0;
-                in.left = (mapped.pad_bits & PAD_LEFT) != 0;
-                in.right = (mapped.pad_bits & PAD_RIGHT) != 0;
-                in.confirm = (mapped.pad_bits & (PAD_A | PAD_P)) != 0;
-                in.cancel = (mapped.pad_bits & (PAD_B | PAD_X)) != 0;
-                picker.update(in);
+                picker.update(picker_in);
                 if (guest_started) session.set_pad_bits(0);
                 if (picker.input_ready_for_game()) {
                     if (!guest_started) {
@@ -845,38 +864,51 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
             }
         }
 
-        // Upload only when a new guest field arrives, mode changes, or the host overlay is active.
+        // Upload when a new guest field arrives, mode/settings change, overlay toggles, or target
+        // swapchain/texture has not yet been initialized for the active VR display mode.
         bool stereo_mode = (picker.vr_mode() == VrDisplayMode::Stereo3D && impl_->stereo.ready());
+        bool target_ready = stereo_mode ? impl_->stereo.game_tex_uploaded() : impl_->quad_uploaded;
         bool mode_changed = (picker.vr_mode() != last_vr_mode);
+        bool settings_changed = mode_changed ||
+                                (picker.upscale_mode() != last_upscale_mode) ||
+                                (picker.moody_lighting() != last_moody_lighting) ||
+                                (picker.active() != prev_picker_active);
         last_vr_mode = picker.vr_mode();
-        bool need_upload = !impl_->first_frame_uploaded || mode_changed;
+        last_upscale_mode = picker.upscale_mode();
+        last_moody_lighting = picker.moody_lighting();
+        prev_picker_active = picker.active();
+
+        bool need_upload = !target_ready || settings_changed;
         if (guest_started && session.poll_frame(guest_rgb, guest_w, guest_h, shown_seq)) {
             need_upload = true;
         }
         bool scene_3d_updated = guest_started && session.poll_scene_3d(live_scene_3d, scene_3d_seq);
-        if (picker.active() || mode_changed) {
+        if (picker.active()) {
             need_upload = true;
-            ++overlay_seq;
         }
         auto t2 = std::chrono::steady_clock::now();
         if (need_upload && frame_state.shouldRender) {
             int up_w = guest_w, up_h = guest_h;
             upscale_rgb24(guest_rgb, guest_w, guest_h, picker.upscale_mode(), upscaled, up_w, up_h);
+            if (!stereo_mode && picker.moody_lighting() && !picker.active()) {
+                apply_moody_lighting_rgb24(upscaled, up_w, up_h, impl_->elapsed_sec);
+            }
             if (picker.active()) {
                 picker.render_overlay(upscaled, up_w, up_h);
             }
-            uint64_t upload_seq = shown_seq + overlay_seq + 1;
-            if (uploader_.update_from_rgb24(upscaled, up_w, up_h, upload_seq)) {
+            ++upload_gen;
+            if (uploader_.update_from_rgb24(upscaled, up_w, up_h, upload_gen)) {
                 impl_->upload_frame_rgba(uploader_.rgba(), uploader_.width(), uploader_.height(), stereo_mode);
             }
+            target_ready = stereo_mode ? impl_->stereo.game_tex_uploaded() : impl_->quad_uploaded;
         }
         auto t3 = std::chrono::steady_clock::now();
 
         // In Stereo3D mode, render Doctor Hauzer's live 3D room polygons whenever in a 3D room,
         // and seamlessly show the 640x480 curved gothic portal during menus, FMV, or Host Settings.
-        if (picker.vr_mode() == VrDisplayMode::Stereo3D && impl_->stereo.ready()) {
-            bool want_live_3d = !picker.active() && !live_scene_3d.polys.empty();
-            if (want_live_3d && (scene_3d_updated || !showing_live_3d)) {
+        if (stereo_mode) {
+            bool want_live_3d = !picker.active() && live_scene_3d.polys.size() >= 4;
+            if (want_live_3d && (scene_3d_updated || !showing_live_3d || recentered_this_frame)) {
                 build_live_3d_room_mesh(live_scene_3d, impl_->cylinder.pose.position,
                                         impl_->head_look.reference_yaw(),
                                         dynamic_verts, dynamic_indices);
@@ -897,11 +929,9 @@ int XrPresenter::run(HostSession& session, const SessionConfig& session_cfg,
         XrCompositionLayerProjectionView proj_views[2]{};
         XrCompositionLayerCylinderKHR cyl{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        if (frame_state.shouldRender && impl_->first_frame_uploaded) {
-            if (picker.vr_mode() == VrDisplayMode::Stereo3D && impl_->stereo.ready()) {
-                Vec3 light_origin{impl_->cylinder.pose.position.x,
-                                  impl_->cylinder.pose.position.y,
-                                  impl_->cylinder.pose.position.z};
+        if (frame_state.shouldRender && target_ready) {
+            if (stereo_mode) {
+                Vec3 light_origin = latest_head_valid ? latest_head_pos : impl_->cylinder.pose.position;
                 if (impl_->stereo.render_stereo_frame(
                         impl_->session, impl_->local_space, frame_state.predictedDisplayTime,
                         light_origin, picker.moody_lighting(), impl_->elapsed_sec,

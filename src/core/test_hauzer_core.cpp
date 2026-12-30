@@ -119,6 +119,49 @@ static int test_language_picker_and_persistence(const fs::path& tmp) {
         if (b != 0) { any_nonzero = true; break; }
     }
     CHECK(any_nonzero);
+
+    // 8. Edge cases: held buttons on open_in_settings() must NOT bleed into frame 1,
+    // close_settings() waits for release, moody_lighting persists, and degenerate buffers are safe.
+    LanguagePicker::Input held_cancel_and_confirm{};
+    held_cancel_and_confirm.confirm = true;
+    held_cancel_and_confirm.cancel = true;
+    Language lang_before = relaunch.confirmed_language();
+    relaunch.open_in_settings(held_cancel_and_confirm);
+    CHECK(relaunch.active() && relaunch.in_settings());
+    relaunch.update(held_cancel_and_confirm);
+    CHECK(relaunch.active());  // Must NOT immediately close or toggle language while held
+    CHECK(relaunch.confirmed_language() == lang_before);
+    relaunch.update({});  // Release buttons
+    // Navigate to row 4 (MOODY LIGHT) and toggle it OFF, verify persistence.
+    bool moody_before = relaunch.moody_lighting();
+    for (int r = 0; r < 4; ++r) {
+        relaunch.update({false, true, false, false, false, false});
+        relaunch.update({});
+    }
+    CHECK(relaunch.highlighted_index() == 4);
+    relaunch.update({false, false, false, true, false, false});
+    relaunch.update({});
+    CHECK(relaunch.moody_lighting() == !moody_before);
+    // Toggle closed via close_settings() while a button is held.
+    relaunch.close_settings();
+    CHECK(relaunch.phase() == LanguagePicker::Phase::WaitingForRelease);
+    relaunch.update(held_confirm);
+    CHECK(!relaunch.input_ready_for_game());
+    relaunch.update({});
+    CHECK(relaunch.input_ready_for_game());
+    // Reload prefs to confirm atomic save persisted moody_lighting and left no .tmp file.
+    HostPreferences reloaded{};
+    CHECK(load_preferences(prefs_file.string(), reloaded));
+    CHECK(reloaded.moody_lighting == !moody_before);
+    CHECK(!fs::exists(prefs_file.string() + ".tmp"));
+
+    // Degenerate buffer edge cases must not crash.
+    std::vector<uint8_t> empty_out;
+    int ew = 1, eh = 1;
+    upscale_rgb24({}, 0, 0, UpscaleMode::CasSharpen2x, empty_out, ew, eh);
+    CHECK(ew == 0 && eh == 0 && empty_out.empty());
+    std::vector<uint8_t> tiny(10, 0);
+    draw_rect_rgb24(tiny, 320, 240, 0, 0, 10, 10, 255, 255, 255);
     return 0;
 }
 
